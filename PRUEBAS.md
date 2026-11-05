@@ -18,10 +18,10 @@ orden: cada uno supone que el anterior terminó sin errores.
   puerto distinto de la PC, alrededor del 0.7 % de las transferencias falla.
 - Recomendado: analizador lógico con cinco canales y osciloscopio.
 
-**Seguridad.** En los pasos 1 y 2 la salida analógica permanece en 0 V. El
-paso 3 genera una rampa de ±1 V y el paso 4 una senoidal de 0.5 V, por lo que
+**Seguridad.** En los pasos 1 y 2 la salida analógica permanece en reposo
+(−2.5 V, 0 V en `VOUTA`). El paso 3 genera una rampa de ±1 V y el paso 4 una senoidal de 0.5 V, por lo que
 el motor se mueve. En cualquier paso, si la PC deja de enviar tramas durante
-50 ms, el dsPIC lleva el DAC a 0 V.
+50 ms, el dsPIC lleva el DAC al reposo.
 
 ## 0. Prueba previa del FT2232H en Linux (opcional)
 
@@ -114,13 +114,13 @@ prueba_enlace.exe -n 10000 -salida
 
 Durante unos 10 s se envía una rampa triangular de ±1 V con periodo de 2000
 tramas. En el osciloscopio, sobre `VOUTA` (terminal 1 del DAC8554), debe
-observarse una señal triangular simétrica entre 0.75 y 1.75 V, alrededor de
-1.25 V, el nivel que corresponde a 0 V. Al terminar, la salida regresa a ese
-nivel.
+observarse una señal triangular simétrica entre 0.99 y 2.31 V, alrededor de
+1.65 V, el nivel que corresponde a 0 V. Al terminar, la salida regresa al
+reposo: 0 V en `VOUTA`.
 
 Con multímetro, `-voltaje V` mantiene la salida fija mientras corre la prueba
-(al terminar, o tras 50 ms sin tramas, regresa a 0 V). `VOUTA` debe ser
-`(V + 2.5) / 2`:
+(al terminar, o tras 50 ms sin tramas, regresa al reposo, 0 V en `VOUTA`). `VOUTA` debe ser
+`0.66 · (V + 2.5)`:
 
 ```
 prueba_enlace.exe -n 60000 -periodo 1000 -voltaje -2
@@ -128,15 +128,17 @@ prueba_enlace.exe -n 60000 -periodo 1000 -voltaje -2
 
 | Voltaje | `VOUTA` (terminal 1) |
 |---|---|
-| −2.5 V | 0 V |
-| −2 V | 0.25 V |
-| 0 V (también sin prueba en curso) | 1.25 V |
-| 1 V | 1.75 V |
-| 2.5 V | 2.5 V |
+| −2.5 V (también sin prueba en curso) | 0 V |
+| −2 V | 0.33 V |
+| 0 V | 1.65 V |
+| 1 V | 2.31 V |
+| 2.5 V | 3.3 V |
 
-Si `VOUTA` marca 0 V aun sin prueba en curso, el DAC no está alimentado:
-AVDD, IOVDD y VREFH (terminales 4, 12 y 3) deben marcar 3.3 V. Si marca
-1.65 V, la tarjeta tiene un firmware anterior a la escala de 3.3 V.
+Sin prueba en curso, `VOUTA` debe marcar 0 V. Si también marca 0 V con
+`-voltaje 0`, el DAC no está alimentado: revisar AVDD e IOVDD (terminales 4 y
+12) y VREFH (terminal 3), que deben marcar 3.3 V. Si con `-voltaje 0` no marca
+1.65 V, revisar VREFH, VREFL y GND (terminales 3, 5 y 6) y las terminales 13 a 16. Si sin prueba en curso no marca
+0 V, la tarjeta tiene un firmware anterior.
 
 ## 4. Simulink
 
@@ -247,7 +249,7 @@ propio visor, a la corrida en curso e indica la diferencia RMS de `y`:
 visor_enlace -periodo 1000 -tf 10 -cerrado -kp 0.003 -salida -comparar pid_simulink.mat
 ```
 
-La salida arranca deshabilitada (0 V) salvo con `-salida`; al habilitarla,
+La salida arranca deshabilitada (reposo) salvo con `-salida`; al habilitarla,
 el generador y el PID arrancan desde t = 0. Requiere GLFW y OpenGL (Fedora:
 `glfw-devel mesa-libGL-devel`) además de libftdi1.
 

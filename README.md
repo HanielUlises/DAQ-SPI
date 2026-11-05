@@ -3,7 +3,7 @@
 Tarjeta de adquisición de datos de bajo costo, funcionalmente equivalente a
 una tarjeta tipo Quanser, basada en el microcontrolador dsPIC33CK64MC105
 (Curiosity Nano). El sistema se controla en tiempo real desde Simulink mediante
-un puente USB–SPI FT2232H y ofrece una salida analógica de ±2.5 V (de 0 a 2.5 V en el DAC) y la lectura
+un puente USB–SPI FT2232H y ofrece una salida analógica de ±2.5 V (de 0 a 3.3 V en el DAC) y la lectura
 de un encoder en cuadratura.
 
 ## Arquitectura
@@ -37,11 +37,16 @@ de reloj (`SCLK`), datos (`DIN`) y sincronía (`SYNC`).
 
 El DAC se alimenta de la terminal VTG (3.3 V) de la Curiosity Nano, que es
 también su referencia: AVDD, IOVDD y VREFH (terminales 4, 12 y 3) van a VTG,
-y VREFL y GND (terminales 5 y 6) a GND. El intervalo de ±2.5 V se lleva a
-`VOUTA = (V + 2.5) / 2`, de 0 a 2.5 V, con 1.25 V para 0 V
-(`protocolo/daq_protocolo.h`). Sin esa alimentación, el DAC queda alimentado
+y VREFL y GND (terminales 5 y 6) a GND. El intervalo de ±2.5 V ocupa toda la
+escala del DAC, `valor = 13107 · (V + 2.5)` (`DAQ_VREF` = 2.5 en
+`protocolo/daq_protocolo.h`). Con VREFH en 3.3 V, `VOUTA = 0.66 · (V + 2.5)`,
+de 0 a 3.3 V, con 1.65 V para 0 V. Sin esa alimentación, el DAC queda alimentado
 a medias a través de la entrada `SYNC` (que el dsPIC mantiene en alto), no
 acepta escrituras y `VOUTA` permanece en 0 V.
+
+En reposo (arranque del dsPIC, inicio y fin de la simulación, salida
+deshabilitada y vigilancia) el DAC recibe el código de −2.5 V, con el que el
+multímetro marca 0 V en `VOUTA`.
 
 Cada actualización consiste en una trama de 24 bits enmarcada por `SYNC` en
 nivel bajo: un byte de control seguido del código de 16 bits recibido desde la
@@ -216,7 +221,7 @@ borra `SPIROV`), muestrea el QEI, construye la respuesta siguiente y vuelve a
 programar el DMA. El lazo principal sólo escribe al DAC8554 cuando el valor
 cambia. La terminal RD10 (LED0) permanece en alto durante la interrupción, lo
 que permite medir su duración con un analizador lógico. Timer1 actúa como temporizador de vigilancia: si transcurren 50 ms sin
-una trama válida, el DAC se lleva a 0 V y se reporta en el byte `status`.
+una trama válida, el DAC se lleva al reposo y se reporta en el byte `status`.
 
 El proyecto se compila con optimización `-O1` para acortar la interrupción de
 fin de trama, que determina el intervalo mínimo entre tramas.
@@ -253,7 +258,7 @@ programa de prueba y un analizador lógico:
 `herramientas/prueba_enlace` envía tramas sin Simulink y contabiliza los
 errores de encabezado, CRC y número de secuencia, así como los que reporta el
 dsPIC. Mide también la duración de cada transferencia. Por omisión la salida
-analógica permanece en 0 V; la opción `-salida` genera una rampa de ±1 V para
+analógica permanece en reposo (`VOUTA` = 0 V); la opción `-salida` genera una rampa de ±1 V para
 verificarla con osciloscopio. Las instrucciones de compilación se encuentran
 en el encabezado del archivo.
 
@@ -273,7 +278,7 @@ tiene la EEPROM reprogramada como `2099:0001`; en Linux,
 `SIMULINK/DaqPic` contiene la S-Function `daqPic`, que sustituye a
 `initializePic`, `leerPic` y `escribirPic`. El bloque abre el FT2232H, ejecuta
 una transferencia por paso y, al terminar la simulación, deja la salida en
-0 V. Al iniciar verifica que el dsPIC responda con el protocolo nuevo.
+reposo (`VOUTA` = 0 V). Al iniciar verifica que el dsPIC responda con el protocolo nuevo.
 
 | Puerto | Señal |
 |---|---|

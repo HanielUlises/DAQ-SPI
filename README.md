@@ -64,6 +64,13 @@ salida utilizada es `VOUTA`. Los canales B, C y D no se emplean.
 | QEI A / B | RB8 / RB9 | | |
 | LED0 | RD10 | | |
 | GND | GND | GND | pins 5 y 6 |
+| A0, A1, LDAC, ENABLE | | | pins 13, 14, 15 y 16 a GND |
+
+Las terminales 13 a 16 del DAC8554 son entradas lógicas y deben ir a GND: A1 y
+A0 forman la dirección del dispositivo, que debe coincidir con la del byte de
+control (`0x10`, dirección 0), ENABLE es activa en bajo y LDAC no se usa. Si
+quedan al aire, el DAC descarta las tramas y `VOUTA` se queda en un valor fijo
+(se observaron 0.5 V).
 
 El cable de GND entre la Curiosity Nano (terminal GND junto a RB10) y la
 tarjeta del FT2232H es necesario. Sin él, la única referencia común de las

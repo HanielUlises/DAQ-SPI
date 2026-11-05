@@ -88,8 +88,10 @@ static void mdlStart(SimStruct *S) {
     // Primera trama: sincroniza el número de secuencia. Su respuesta trae el
     // eco de las tramas de prueba de daq_abrir_canal y no se cuenta.
     transferenciaPic(&miHardware);
+    miHardware.hayPosicion = false;
     miHardware.tramas = 0;
     miHardware.errores = 0;
+    miHardware.atrasos = 0;
 
     QueryPerformanceFrequency(&frecuencia);
     primerPaso = true;
@@ -113,8 +115,20 @@ static void mdlOutputs(SimStruct *S, int_T tid) {
     }
     const double t = ssGetT(S) - ssGetTStart(S);
     const LONGLONG objetivo = origen.QuadPart + (LONGLONG)(t * (double)frecuencia.QuadPart);
+    const LONGLONG periodo = (LONGLONG)(ssGetStepSize(S) * (double)frecuencia.QuadPart);
+    if (ahora.QuadPart > objetivo + periodo) {
+        miHardware.atrasos++;
+    }
     while (ahora.QuadPart < objetivo) {
         QueryPerformanceCounter(&ahora);
+    }
+
+    // --- DAQ-SPI: la única transferencia del paso. Lleva el voltaje que
+    // escribirPic guardó en el paso anterior y trae la posición que entrega
+    // leerPic en este paso; Simulink ejecuta initializePic antes que ambos
+    // porque de él sale la llave ---
+    if (ssIsMajorTimeStep(S) && miHardware.abierto) {
+        transferenciaPic(&miHardware);
     }
 }
 
@@ -124,8 +138,8 @@ static void mdlTerminate(SimStruct *S) {
         // enviaba el código 0x0000, que corresponde a -2.5 V) ---
         miHardware.salida = false;
         transferenciaPic(&miHardware);
-        ssPrintf("initializePic: %lu tramas, %lu errores de comunicacion\n",
-                 miHardware.tramas, miHardware.errores);
+        ssPrintf("initializePic: %lu tramas, %lu errores de comunicacion, %lu pasos atrasados\n",
+                 miHardware.tramas, miHardware.errores, miHardware.atrasos);
         SPI_CloseChannel(miHardware.handle);
         miHardware.abierto = false;
     }

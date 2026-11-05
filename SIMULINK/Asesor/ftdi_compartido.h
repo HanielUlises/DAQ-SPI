@@ -25,15 +25,19 @@ struct HandleFTDI {
     bool salida;            // false: el dsPIC deja el DAC en 0 V
     uint8_t secuencia;      // número de la última trama enviada
     int32_t posicion;       // última posición del encoder recibida
+    bool hayPosicion;       // ya llegó al menos una posición válida
     unsigned long tramas;
     unsigned long errores;
+    unsigned long atrasos;  // pasos que empezaron más de un periodo tarde
 };
 
 // Una transferencia SPI full-duplex de DAQ_TRAMA_LEN bytes: envía al dsPIC el
 // voltaje guardado en hw y recibe la posición del encoder que el dsPIC
-// preparó al terminar la trama anterior. Con el firmware dsPicDaq cada
-// transferencia escribe y lee a la vez, y si pasan más de 50 ms sin tramas el
-// dsPIC lleva el DAC a 0 V. Devuelve false si la respuesta no es válida.
+// preparó al terminar la trama anterior. Cada transferencia escribe y lee a la
+// vez y tarda cerca de 1 ms, así que sólo initializePic la llama, una vez por
+// paso: con una en escribirPic y otra en leerPic un paso de 1 ms tardaba el
+// doble. Si pasan más de 50 ms sin tramas el dsPIC lleva el DAC a 0 V.
+// Devuelve false si la respuesta no es válida.
 static inline bool transferenciaPic(HandleFTDI *hw)
 {
     uint8_t bufferTx[DAQ_TRAMA_LEN];
@@ -71,6 +75,7 @@ static inline bool transferenciaPic(HandleFTDI *hw)
     hw->tramas++;
     if (valida) {
         hw->posicion = posicion;
+        hw->hayPosicion = true;
     } else {
         hw->errores++;
     }

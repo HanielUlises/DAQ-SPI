@@ -110,18 +110,14 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         voltaje = -2.5;
     }
 
-    // --- DAQ-SPI: escala del DAC alimentado con 3.3 V (daq_protocolo.h):
-    // 0 V es el código 24824 y no 32767 ---
+    // --- DAQ-SPI: escala del DAC según su referencia, DAQ_VREF
+    // (daq_protocolo.h) ---
     uint16_T valor_dac = daq_voltaje_a_dac(voltaje);
 
-    // --- DAQ-SPI: se envía en cada paso aunque el valor no cambie, porque si
-    // pasan más de 50 ms sin tramas el dsPIC lleva la salida a 0 V. Una sola
-    // trama lleva el voltaje con la salida habilitada; ya no hace falta la
-    // cabecera 0xAA ni la trama de limpieza ---
+    // --- DAQ-SPI: sólo guarda el voltaje; initializePic lo envía en la
+    // transferencia del paso siguiente, con la salida habilitada ---
     hw->valorDac = valor_dac;
     hw->salida = true;
-
-    transferenciaPic(hw);
 }
 
 static void mdlTerminate(SimStruct *S)

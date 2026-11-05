@@ -98,11 +98,10 @@ static void mdlOutputs(SimStruct *S, int_T tid) {
         return;
     }
 
-    // --- DAQ-SPI: cada trama del firmware dsPicDaq trae la posición, con
-    // encabezado y CRC; ya no hace falta leer 12 bytes y buscar la cabecera
-    // 0xAA 0x55. La trama lleva también el voltaje de escribirPic (o 0 V si
-    // el modelo no lo tiene) ---
-    if (transferenciaPic(hw)) {
+    // --- DAQ-SPI: entrega la posición de la transferencia que initializePic
+    // hizo en este paso, con encabezado y CRC ya verificados. Si esa trama
+    // falló, se repite la última posición válida ---
+    if (hw->hayPosicion) {
 
         // Reseteo a 0 para primera lectura (usando DWork)
         if (primer_ciclo[0] == true) {

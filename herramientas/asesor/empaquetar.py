@@ -147,14 +147,15 @@ Qué hacen los bloques
 Son los bloques de siempre: los tres comparten el FT2232H con la llave de
 initializePic (ftdi_compartido.h). Lo que cambia es la trama del firmware
 dsPicDaq: cada transferencia SPI son 8 bytes que llevan el voltaje al dsPIC
-y traen la posición del encoder, con encabezado y CRC. escribirPic y leerPic
-hacen una transferencia por paso; escribirPic envía aunque el voltaje no
-cambie, porque si pasan más de 50 ms sin tramas el dsPIC lleva la salida a
-0 V. initializePic abre la interfaz del FT2232H por la que responde el dsPIC,
-hace que la simulación avance al ritmo del reloj de la PC y, al terminar,
-deja la salida en 0 V y muestra en la ventana de comandos una línea como:
-    initializePic: 3002 tramas, 0 errores de comunicacion
-El contador de errores debe quedar en 0.
+y traen la posición del encoder, con encabezado y CRC. Sólo initializePic usa
+el FT2232H, con una transferencia por paso: envía el voltaje que escribirPic
+guardó en el paso anterior, aunque no cambie (si pasan más de 50 ms sin tramas
+el dsPIC lleva la salida a 0 V), y trae la posición que entrega leerPic.
+initializePic abre la interfaz del FT2232H por la que responde el dsPIC, hace
+que la simulación avance al ritmo del reloj de la PC y, al terminar, deja la
+salida en 0 V y muestra en la ventana de comandos una línea como:
+    initializePic: 3002 tramas, 0 errores de comunicacion, 0 pasos atrasados
+Los contadores de errores y de pasos atrasados deben quedar en 0 o muy cerca.
 
 Requisitos
 ----------

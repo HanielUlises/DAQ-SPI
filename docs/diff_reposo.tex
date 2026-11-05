@@ -1,0 +1,387 @@
+\documentclass[11pt]{article}
+\usepackage[spanish,es-tabla,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\us}{\,$\mu$s}
+\setlength{\emergencystretch}{2em}
+
+\definecolor{diffmenos}{RGB}{178,24,24}
+\definecolor{diffmas}{RGB}{20,120,40}
+\definecolor{diffhunk}{RGB}{40,70,160}
+
+\lstdefinelanguage{diff}{
+  morecomment=[f][\color{diffmenos}]{-},
+  morecomment=[f][\color{diffmas}]{+},
+  morecomment=[f][\color{diffhunk}\bfseries]{@@},
+}
+
+\lstset{
+  basicstyle=\scriptsize\ttfamily, columns=fullflexible, keepspaces=true,
+  breaklines=true, postbreak=\mbox{$\hookrightarrow$\space},
+  showstringspaces=false, aboveskip=6pt, belowskip=8pt, xleftmargin=6pt,
+  framexleftmargin=4pt, framesep=3pt, extendedchars=true,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {Á}{{\'A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1 {Ú}{{\'U}}1
+           {ñ}{{\~n}}1 {Ñ}{{\~N}}1 {ü}{{\"u}}1 {Ü}{{\"U}}1
+           {¿}{{?`}}1 {¡}{{!`}}1,
+}
+\lstdefinestyle{diff}{language=diff, basicstyle=\scriptsize\ttfamily\color{black!60},
+  frame=single, rulecolor=\color{black!25}, backgroundcolor=\color{black!2}}
+\lstdefinestyle{antes}{language=C, basicstyle=\scriptsize\ttfamily,
+  keywordstyle=\bfseries, commentstyle=\color{black!55}\itshape,
+  frame=leftline, rulecolor=\color{diffmenos}, framerule=2pt,
+  backgroundcolor=\color{diffmenos!4}}
+\lstdefinestyle{ahora}{language=C, basicstyle=\scriptsize\ttfamily,
+  keywordstyle=\bfseries, commentstyle=\color{black!55}\itshape,
+  frame=leftline, rulecolor=\color{diffmas}, framerule=2pt,
+  backgroundcolor=\color{diffmas!4}}
+\lstdefinestyle{matlab}{language=Matlab, basicstyle=\scriptsize\ttfamily,
+  keywordstyle=\bfseries, commentstyle=\color{black!55}\itshape,
+  frame=leftline, rulecolor=\color{diffmas}, framerule=2pt,
+  backgroundcolor=\color{diffmas!4}}
+
+\newtcolorbox{resumen}{colback=black!3, colframe=black!45, boxrule=0.5pt,
+  arc=1.5pt, left=6pt, right=6pt, top=4pt, bottom=4pt,
+  fonttitle=\small\bfseries, title={En una frase}}
+
+
+\title{Diff comentado: salida en reposo a 0\,V\\[2pt]
+       \large Qué cambió respecto al paquete del 22 de octubre y por qué}
+\author{Haniel Ulises\\Servicio social}
+\date{5 de noviembre de 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+% ===========================================================================
+\section{Cómo leer este documento}
+
+Se compara el paquete entregado el 22 de octubre con el nuevo, ``Archivos
+Finales DAQ-SPI 2026-11-05'', que tiene la misma estructura que ``Archivos
+Finales'' (\code{DRIVER FTDI}, \code{MPLAB}, \code{SIMULINK}). En cada
+recuadro, las líneas rojas que empiezan con \code{-} se quitaron, las verdes
+con \code{+} se agregaron y las grises son contexto. El encabezado azul
+\code{@@ -a,b +c,d @@} indica que el fragmento empieza en la línea \code{a}
+del archivo anterior y en la \code{c} del nuevo. Los diffs son los reales,
+obtenidos con \code{diff -u}, sin cambios de fin de línea.
+
+Los archivos de los bloques son iguales en las tres carpetas de modelos
+(\code{MergedPic}, \code{ReadPicModificado}, \code{WritePicModificado}); se
+muestran los de \code{MergedPic}. \code{daq\_protocolo.h} es el mismo en los
+bloques y en \code{MPLAB/dsPicDaq.X}.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}llY@{}}
+\toprule
+Archivo & Cambio & Sección \\
+\midrule
+\code{daq\_protocolo.h} & reposo y escala & \ref{sec:protocolo} \\
+\code{MPLAB/dsPicDaq.X/main.c} & reposo & \ref{sec:firmware} \\
+\code{MPLAB/dsPicDaq.X/enlace.c} & reposo & \ref{sec:firmware} \\
+\code{ftdi\_compartido.h} & reposo y una transferencia por paso & \ref{sec:ftdi}, \ref{sec:transferencia} \\
+\code{initializePic.cpp} & reposo y una transferencia por paso & \ref{sec:initialize}, \ref{sec:transferencia} \\
+\code{daq\_canal.h} & reposo (sólo el nombre) & \ref{sec:canal} \\
+\code{escribirPic.cpp}, \code{leerPic.cpp} & una transferencia por paso & \ref{sec:transferencia} \\
+\code{*.slx}, \code{DRIVER FTDI}, proyectos anteriores & sin cambios & --- \\
+\bottomrule
+\end{tabularx}
+\caption{Archivos que cambiaron.}
+\end{table}
+
+% ===========================================================================
+\section{El problema}
+
+\begin{resumen}
+Cuando no se escribía nada, el DAC no quedaba en 0\,V en el multímetro sino
+a media escala; ahora queda en el código 0, que en \code{VOUTA} son 0\,V.
+\end{resumen}
+
+El dsPIC pone la salida en un nivel de reposo en cinco casos: al arrancar,
+cuando una trama llega con la salida deshabilitada, cuando pasan 50\,ms sin
+tramas (vigilancia), al iniciar la simulación (antes de que
+\code{escribirPic} mande algo) y al terminarla. En todos se usaba
+\code{DAQ\_DAC\_CERO}, el código de 0\,V de la escala de $\pm2.5$\,V, que
+está a la mitad del DAC: \code{VOUTA} quedaba en 1.25 o 1.65\,V según la
+escala, y el multímetro nunca marcaba 0\,V entre una simulación y otra.
+
+Ahora esos cinco casos usan una constante nueva, \code{DAQ\_DAC\_REPOSO =
+0}: el código de $-2.5$\,V, con el que el multímetro marca 0\,V en
+\code{VOUTA}. \code{DAQ\_DAC\_CERO} se conserva, pero sólo como el código
+que corresponde a pedir 0\,V.
+
+% ===========================================================================
+\section{\code{daq\_protocolo.h}: la constante y la escala}
+\label{sec:protocolo}
+
+\subsection{Reposo}
+
+Se agrega \code{DAQ\_DAC\_REPOSO} y se corrige el comentario de la bandera
+de salida. Una entrada inválida (\code{NaN}) también va al reposo, y no a
+media escala:
+
+\begin{lstlisting}[style=diff]
+@@ -37,7 +37,7 @@
+ /* Byte flags (PC -> dsPIC) */
+-#define DAQ_FLAG_SALIDA_HAB     0x01u   /* 0: el DAC se lleva a 0 V */
++#define DAQ_FLAG_SALIDA_HAB     0x01u   /* 0: el DAC va a DAQ_DAC_REPOSO */
+ #define DAQ_FLAG_RESET_ENC      0x02u   /* pone en cero el contador del QEI */
+@@ -130,11 +135,11 @@
+ /* Convierte un voltaje al código del DAC. Satura a [-DAQ_V_MAX, DAQ_V_MAX]
+- * y lleva NaN a 0 V. Sólo se usa en la PC. */
++ * y lleva NaN al reposo. Sólo se usa en la PC. */
+ static inline uint16_t daq_voltaje_a_dac(double v)
+ {
+     if (!(v == v)) {
+-        v = 0.0;
++        v = -DAQ_V_MAX;
+     }
+\end{lstlisting}
+
+\subsection{Escala: la fórmula original}
+
+\code{DAQ\_VREF} pasa de 3.3 a 2.5. Con eso
+$\code{DAQ\_DAC\_ESCALA} = 65535 \cdot 2.5 / (2 \cdot 2.5 \cdot 2.5) = 13107$,
+la misma fórmula del \code{escribirPic.cpp} original del asesor,
+\code{valor = 13107 * (voltaje + 2.5)}. También se usa 65535 (el código
+máximo) en lugar de 65536, para que $+2.5$\,V dé 65535 y no se desborde, y
+\code{DAQ\_DAC\_CERO} se calcula con la misma escala en lugar de estar
+escrito a mano:
+
+\begin{lstlisting}[style=diff]
+@@ -68,17 +68,22 @@
+-/* Conversión de voltaje. El intervalo [-2.5, 2.5] V se lleva a 0..2.5 V en
+- * VOUTA: VOUTA = (V + 2.5) / 2, de modo que 0 V son 1.25 V. El DAC8554 se
+- * alimenta de VTG (3.3 V) de la Curiosity Nano, que es también su
+- * referencia (VOUTA = 3.3 valor / 65536), así que
+- * valor = (65536 / 6.6) (V + 2.5): 0 para -2.5 V, 24824 para 0 V y 49648
+- * para 2.5 V. */
+-#define DAQ_VREF                3.3     /* VREFH - VREFL del DAC8554, V */
++/* Conversión de voltaje. El intervalo [-2.5, 2.5] V ocupa toda la escala del
++ * DAC: valor = (65535 / 5) (V + 2.5), o sea 0 para -2.5 V, 32767 para 0 V y
++ * 65535 para 2.5 V. Con VREFH (terminal 3) en VTG, 3.3 V medidos,
++ * VOUTA = 3.3 valor / 65536 = 0.66 (V + 2.5), de 0 a 3.3 V, con 1.65 V para
++ * 0 V.
++ *
++ * Reposo (arranque del dsPIC, inicio y fin de la simulación, salida
++ * deshabilitada y vigilancia): DAQ_DAC_REPOSO, el código de -2.5 V, con el que
++ * el multímetro marca 0 V en VOUTA. No es DAQ_DAC_CERO, el código de 0 V de la
++ * escala, con el que VOUTA marca 1.65 V. */
++#define DAQ_VREF                2.5     /* VREFH - VREFL del DAC8554, V */
+ #define DAQ_V_MAX               2.5
+ #define DAQ_VOUT_MAX            2.5     /* VOUTA con DAQ_V_MAX, V */
+-#define DAQ_DAC_ESCALA          (65536.0 * DAQ_VOUT_MAX / (2.0 * DAQ_V_MAX * DAQ_VREF))
+-#define DAQ_DAC_CERO            24824u  /* 0 V */
++#define DAQ_DAC_ESCALA          (65535.0 * DAQ_VOUT_MAX / (2.0 * DAQ_V_MAX * DAQ_VREF))
++#define DAQ_DAC_CERO            ((uint16_t)(DAQ_DAC_ESCALA * DAQ_V_MAX))  /* 0 V */
++#define DAQ_DAC_REPOSO          0u      /* -2.5 V: VOUTA = 0 V */
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+Voltaje pedido & Código & \code{VOUTA} con VREFH = 3.3\,V & con VREFH = 2.5\,V \\
+\midrule
+$-2.5$\,V y reposo & 0 & 0\,V & 0\,V \\
+0\,V & 32\,767 & 1.65\,V & 1.25\,V \\
+$+2.5$\,V & 65\,535 & 3.3\,V & 2.5\,V \\
+\bottomrule
+\end{tabular}
+\caption{Lo que debe marcar el multímetro. El voltaje de salida lo fija
+VREFH (terminal~3); el código es el mismo en los dos casos.}
+\end{table}
+
+% ===========================================================================
+\section{Firmware: \code{main.c} y \code{enlace.c}}
+\label{sec:firmware}
+
+Tres lugares del firmware ponían el reposo; los tres cambian de constante.
+Al arrancar:
+
+\begin{lstlisting}[style=diff]
+@@ -28,8 +28,8 @@ main.c
+     dac_inicializar();
+-    dac_escribir(DAQ_DAC_CERO);
+-    ultimo = DAQ_DAC_CERO;
++    dac_escribir(DAQ_DAC_REPOSO);
++    ultimo = DAQ_DAC_REPOSO;
+\end{lstlisting}
+
+En \code{enlace.c}: el valor inicial, la trama con la salida deshabilitada
+(bandera \code{DAQ\_FLAG\_SALIDA\_HAB} en 0) y la vigilancia de 50\,ms:
+
+\begin{lstlisting}[style=diff]
+@@ -45,7 +45,7 @@ enlace.c
+ /* Estado compartido con el lazo principal */
+-static volatile uint16_t dac_valor = DAQ_DAC_CERO;
++static volatile uint16_t dac_valor = DAQ_DAC_REPOSO;
+@@ -169,7 +169,7 @@
+-    dac_valor = (flags & DAQ_FLAG_SALIDA_HAB) ? dac : DAQ_DAC_CERO;
++    dac_valor = (flags & DAQ_FLAG_SALIDA_HAB) ? dac : DAQ_DAC_REPOSO;
+     dac_nuevo = true;
+@@ -204,7 +204,7 @@
+         status_pendiente |= DAQ_STATUS_VIGILANCIA;
+-        dac_valor = DAQ_DAC_CERO;
++        dac_valor = DAQ_DAC_REPOSO;
+         dac_nuevo = true;
+\end{lstlisting}
+
+El \code{.hex} compilado está en
+\code{MPLAB/dsPicDaq.X/dist/default/production}. Se carga con
+\emph{Make and Program Device} (verificando que el proyecto principal sea el
+del paquete nuevo) o copiando el \code{.hex} a la unidad \code{CURIOSITY}.
+
+% ===========================================================================
+\section{Bloques: \code{ftdi\_compartido.h}}
+\label{sec:ftdi}
+
+Cuando el modelo no tiene \code{escribirPic}, o antes de que éste mande algo,
+la trama sale con la salida deshabilitada y con el código de reposo:
+
+\begin{lstlisting}[style=diff]
+@@ -22,18 +22,22 @@
+-    bool salida;            // false: el dsPIC deja el DAC en 0 V
++    bool salida;            // false: el dsPIC deja el DAC en reposo (-2.5 V)
+@@ -44,7 +48,7 @@
+     daq_armar_trama_pc(bufferTx, hw->secuencia,
+-                       hw->salida ? hw->valorDac : (uint16_t)DAQ_DAC_CERO,
++                       hw->salida ? hw->valorDac : (uint16_t)DAQ_DAC_REPOSO,
+                        hw->salida ? DAQ_FLAG_SALIDA_HAB : 0u);
+\end{lstlisting}
+
+% ===========================================================================
+\section{Bloques: \code{initializePic.cpp}}
+\label{sec:initialize}
+
+Al iniciar la simulación el valor guardado es el de reposo, y al terminarla
+la última trama deshabilita la salida, con lo que el dsPIC la deja en 0\,V:
+
+\begin{lstlisting}[style=diff]
+@@ -52,7 +52,7 @@
+ static void mdlStart(SimStruct *S) {
+     miHardware.abierto = false;
+-    miHardware.valorDac = DAQ_DAC_CERO;
++    miHardware.valorDac = DAQ_DAC_REPOSO;
+     miHardware.salida = false;
+@@ -121,6 +135,6 @@ (fragmento de mdlTerminate)
+ static void mdlTerminate(SimStruct *S) {
+     if (miHardware.abierto) {
+-        // --- DAQ-SPI: la última trama deja la salida en 0 V (antes se
+-        // enviaba el código 0x0000, que corresponde a -2.5 V) ---
++        // --- DAQ-SPI: la última trama deja la salida en reposo: -2.5 V, que
++        // son 0 V en VOUTA (DAQ_DAC_REPOSO) ---
+         miHardware.salida = false;
+         transferenciaPic(&miHardware);
+\end{lstlisting}
+
+% ===========================================================================
+\section{\code{daq\_canal.h}}
+\label{sec:canal}
+
+Las tramas con las que se busca la interfaz del FT2232H llevan la salida
+deshabilitada; sólo cambia el nombre de la constante (el dsPIC ignora el
+código cuando la salida está deshabilitada):
+
+\begin{lstlisting}[style=diff]
+@@ -98,7 +98,7 @@
+-        daq_armar_trama_pc(mosi, seq, DAQ_DAC_CERO, 0u);
++        daq_armar_trama_pc(mosi, seq, DAQ_DAC_REPOSO, 0u);
+\end{lstlisting}
+
+% ===========================================================================
+\section{Otro cambio en los bloques: una transferencia por paso}
+\label{sec:transferencia}
+
+\begin{resumen}
+No es parte del reposo, pero también es nuevo respecto al 22 de octubre:
+\code{escribirPic} y \code{leerPic} ya no usan el FT2232H; sólo
+\code{initializePic} hace una transferencia por paso.
+\end{resumen}
+
+Cada transferencia tarda cerca de 1\,ms y escribe y lee a la vez. Con una en
+\code{escribirPic} y otra en \code{leerPic}, un paso de 1\,ms tardaba el
+doble. Ahora \code{escribirPic} sólo guarda el voltaje, \code{initializePic}
+hace la transferencia y \code{leerPic} entrega la posición que llegó en ella.
+Además \code{initializePic} cuenta los pasos que empiezan más de un periodo
+tarde y los muestra al final.
+
+\begin{lstlisting}[style=diff]
+@@ -110,18 +110,14 @@ escribirPic.cpp
+     hw->valorDac = valor_dac;
+     hw->salida = true;
+-
+-    transferenciaPic(hw);
+ }
+@@ -98,11 +98,10 @@ leerPic.cpp
+-    if (transferenciaPic(hw)) {
++    if (hw->hayPosicion) {
+@@ -113,19 +115,31 @@ initializePic.cpp
++    const LONGLONG periodo = (LONGLONG)(ssGetStepSize(S) * (double)frecuencia.QuadPart);
++    if (ahora.QuadPart > objetivo + periodo) {
++        miHardware.atrasos++;
++    }
+     while (ahora.QuadPart < objetivo) {
+         QueryPerformanceCounter(&ahora);
+     }
++
++    if (ssIsMajorTimeStep(S) && miHardware.abierto) {
++        transferenciaPic(&miHardware);
++    }
+ }
+\end{lstlisting}
+
+Por eso el voltaje que guarda \code{escribirPic} sale en la transferencia del
+paso siguiente, y la línea final de la ventana de comandos ahora es
+\code{initializePic: N tramas, E errores de comunicacion, A pasos atrasados}.
+
+% ===========================================================================
+\section{Lo que se encontró en la tarjeta}
+
+Al medir \code{VOUTA} con el firmware nuevo aparecieron dos detalles de
+cableado que no son del código:
+
+\begin{itemize}
+\item \textbf{VREFL (terminal~5).} Mal conectada, sumaba un desfase de
+  0.75\,V a toda la salida: el reposo marcaba 0.75\,V y la pendiente bajaba
+  de 0.66 a 0.51\,V/V, porque el DAC calcula
+  $\code{VOUTA} = \text{VREFL} + (\text{VREFH} - \text{VREFL}) \cdot
+  \text{código}/65536$. Ya va a GND, junto con la terminal~6.
+\item \textbf{VREFH (terminal~3).} Está en VTG, 3.3\,V. Con la fórmula
+  original, pedir 2.5\,V da el código 65535 y \code{VOUTA} sube hasta
+  VREFH: unos 3.3\,V. Para tener de 0 a 2.5\,V en \code{VOUTA} con la misma
+  fórmula, VREFH debe ir a una referencia de 2.5\,V.
+\item Queda una diferencia de unos 0.1\,V entre el riel de GND y las
+  terminales 5 y 6; apunta a un contacto con resistencia en la tierra del
+  DAC.
+\end{itemize}
+
+% ===========================================================================
+\section{Cómo comprobarlo}
+
+Con el firmware nuevo cargado y la punta negra del multímetro en la
+terminal~6 del DAC:
+
+\begin{enumerate}
+\item Sin nada corriendo, \code{VOUTA} (terminal~1) marca 0\,V.
+\item Al correr un modelo, \code{VOUTA} sigue la tabla de la
+  sección~\ref{sec:protocolo}.
+\item Al terminar la simulación, \code{VOUTA} regresa a 0\,V.
+\end{enumerate}
+
+\end{document}

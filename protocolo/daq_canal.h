@@ -14,7 +14,7 @@
  * daq_abrir_canal no depende ni de esa numeración ni de la interfaz a la que
  * se cableó el dsPIC: prueba primero el canal de la interfaz A y después los
  * demás, y se queda con el primero en que el dsPIC responde con una trama
- * válida. Las tramas de prueba llevan la salida deshabilitada (0 V) y no
+ * válida. Las tramas de prueba llevan la salida deshabilitada (reposo) y no
  * ponen en cero el encoder.
  */
 #ifndef DAQ_CANAL_H
@@ -98,7 +98,7 @@ static inline int daq_canal_responde(FT_HANDLE h, uint8_t miso[DAQ_TRAMA_LEN])
     for (unsigned k = 0; k < DAQ_CANAL_TRAMAS; k++) {
         const uint8_t seq = (uint8_t)(0xC0u + k);
         DWORD n = 0;
-        daq_armar_trama_pc(mosi, seq, DAQ_DAC_CERO, 0u);
+        daq_armar_trama_pc(mosi, seq, DAQ_DAC_REPOSO, 0u);
         if (SPI_ReadWrite(h, miso, mosi, DAQ_TRAMA_LEN, &n, opciones) != FT_OK ||
             n != DAQ_TRAMA_LEN) {
             return -1;

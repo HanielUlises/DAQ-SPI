@@ -37,7 +37,7 @@
 #define DAQ_PIC_CRC             7u
 
 /* Byte flags (PC -> dsPIC) */
-#define DAQ_FLAG_SALIDA_HAB     0x01u   /* 0: el DAC se lleva a 0 V */
+#define DAQ_FLAG_SALIDA_HAB     0x01u   /* 0: el DAC va a DAQ_DAC_REPOSO */
 #define DAQ_FLAG_RESET_ENC      0x02u   /* pone en cero el contador del QEI */
 
 /* Byte status (dsPIC -> PC). Se reportan una vez y se limpian. */
@@ -68,17 +68,22 @@
 #define DAQ_REINICIO_TRAMPA_OTRA    14u
 #define DAQ_REINICIO_DESCONOCIDO    15u
 
-/* Conversión de voltaje. El intervalo [-2.5, 2.5] V se lleva a 0..2.5 V en
- * VOUTA: VOUTA = (V + 2.5) / 2, de modo que 0 V son 1.25 V. El DAC8554 se
- * alimenta de VTG (3.3 V) de la Curiosity Nano, que es también su
- * referencia (VOUTA = 3.3 valor / 65536), así que
- * valor = (65536 / 6.6) (V + 2.5): 0 para -2.5 V, 24824 para 0 V y 49648
- * para 2.5 V. */
-#define DAQ_VREF                3.3     /* VREFH - VREFL del DAC8554, V */
+/* Conversión de voltaje. El intervalo [-2.5, 2.5] V ocupa toda la escala del
+ * DAC: valor = (65535 / 5) (V + 2.5), o sea 0 para -2.5 V, 32767 para 0 V y
+ * 65535 para 2.5 V. Con VREFH (terminal 3) en VTG, 3.3 V medidos,
+ * VOUTA = 3.3 valor / 65536 = 0.66 (V + 2.5), de 0 a 3.3 V, con 1.65 V para
+ * 0 V.
+ *
+ * Reposo (arranque del dsPIC, inicio y fin de la simulación, salida
+ * deshabilitada y vigilancia): DAQ_DAC_REPOSO, el código de -2.5 V, con el que
+ * el multímetro marca 0 V en VOUTA. No es DAQ_DAC_CERO, el código de 0 V de la
+ * escala, con el que VOUTA marca 1.65 V. */
+#define DAQ_VREF                2.5     /* VREFH - VREFL del DAC8554, V */
 #define DAQ_V_MAX               2.5
 #define DAQ_VOUT_MAX            2.5     /* VOUTA con DAQ_V_MAX, V */
-#define DAQ_DAC_ESCALA          (65536.0 * DAQ_VOUT_MAX / (2.0 * DAQ_V_MAX * DAQ_VREF))
-#define DAQ_DAC_CERO            24824u  /* 0 V */
+#define DAQ_DAC_ESCALA          (65535.0 * DAQ_VOUT_MAX / (2.0 * DAQ_V_MAX * DAQ_VREF))
+#define DAQ_DAC_CERO            ((uint16_t)(DAQ_DAC_ESCALA * DAQ_V_MAX))  /* 0 V */
+#define DAQ_DAC_REPOSO          0u      /* -2.5 V: VOUTA = 0 V */
 
 /* CRC-8, polinomio 0x07, valor inicial 0x00, sin reflexión (CRC-8/SMBUS).
  * Valor de verificación: daq_crc8("123456789", 9) = 0xF4.
@@ -130,11 +135,11 @@ static inline uint8_t daq_crc8(const uint8_t *datos, uint8_t n)
 }
 
 /* Convierte un voltaje al código del DAC. Satura a [-DAQ_V_MAX, DAQ_V_MAX]
- * y lleva NaN a 0 V. Sólo se usa en la PC. */
+ * y lleva NaN al reposo. Sólo se usa en la PC. */
 static inline uint16_t daq_voltaje_a_dac(double v)
 {
     if (!(v == v)) {
-        v = 0.0;
+        v = -DAQ_V_MAX;
     }
     if (v > DAQ_V_MAX) {
         v = DAQ_V_MAX;

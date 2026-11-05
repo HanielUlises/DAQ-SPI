@@ -124,7 +124,7 @@ static void prueba_extrapolacion(void)
         Trama t;
         memset(&t, 0, sizeof t);
         t.k = k;
-        daq_armar_trama_pc(t.tx, (uint8_t)k, DAQ_DAC_CERO, 0u);
+        daq_armar_trama_pc(t.tx, (uint8_t)k, DAQ_DAC_REPOSO, 0u);
         const int32_t pos = (int32_t)(1000 + 37 * (long)k);
         uint8_t r[DAQ_TRAMA_LEN];
         r[0] = DAQ_INICIO_PIC;

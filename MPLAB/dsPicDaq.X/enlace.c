@@ -45,7 +45,7 @@ static uint16_t rx_dma[DAQ_TRAMA_LEN];
 static uint16_t tx_dma[DAQ_TRAMA_LEN];
 
 /* Estado compartido con el lazo principal */
-static volatile uint16_t dac_valor = DAQ_DAC_CERO;
+static volatile uint16_t dac_valor = DAQ_DAC_REPOSO;
 static volatile bool dac_nuevo = false;
 
 /* Estado privado de las interrupciones (misma prioridad, no se anidan) */
@@ -169,7 +169,7 @@ static void procesar_trama(void)
         POS1CNTL = 0u;
     }
 
-    dac_valor = (flags & DAQ_FLAG_SALIDA_HAB) ? dac : DAQ_DAC_CERO;
+    dac_valor = (flags & DAQ_FLAG_SALIDA_HAB) ? dac : DAQ_DAC_REPOSO;
     dac_nuevo = true;
 
     /* Trama válida: se reinicia la vigilancia */
@@ -204,7 +204,7 @@ void __attribute__((interrupt, no_auto_psv)) _T1Interrupt(void)
     if (!en_falla) {
         en_falla = true;
         status_pendiente |= DAQ_STATUS_VIGILANCIA;
-        dac_valor = DAQ_DAC_CERO;
+        dac_valor = DAQ_DAC_REPOSO;
         dac_nuevo = true;
     }
 }

@@ -46,7 +46,7 @@ std::string descripcion_modelo(const Modelo &m)
 
 double voltaje_trama(const uint8_t *tx)
 {
-    if (!(tx[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB)) return 0.0;
+    if (!(tx[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB)) return -DAQ_V_MAX;
     const unsigned dac = ((unsigned)tx[DAQ_PC_DAC_H] << 8) | tx[DAQ_PC_DAC_L];
     return dac / DAQ_DAC_ESCALA - DAQ_V_MAX;
 }
@@ -366,6 +366,6 @@ void Adquisicion::ciclo()
         fclose(registro_);
         registro_ = NULL;
     }
-    salida = false;     /* enlace_cerrar dejó la salida en 0 V */
+    salida = false;     /* enlace_cerrar dejó la salida en reposo */
     corriendo_ = false;
 }

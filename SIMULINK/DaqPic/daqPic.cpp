@@ -15,7 +15,7 @@
  * transferencia anterior: el retardo total del lazo es de dos periodos.
  *
  * El bloque abre y cierra el FT2232H; no requiere initializePic. Al terminar
- * la simulación envía una trama con la salida deshabilitada (0 V).
+ * la simulación envía una trama con la salida deshabilitada (reposo, -2.5 V).
  *
  * Compilación: compilar.m
  */
@@ -185,8 +185,8 @@ static void mdlStart(SimStruct *S)
      * respuesta refleja el estado previo y se descarta. La segunda confirma
      * que el dsPIC responde con el protocolo nuevo y entrega la posición 0. */
     uint8_t status = 0;
-    (void)transferir(e, DAQ_DAC_CERO, DAQ_FLAG_RESET_ENC, &status);
-    if (!transferir(e, DAQ_DAC_CERO, 0u, &status)) {
+    (void)transferir(e, DAQ_DAC_REPOSO, DAQ_FLAG_RESET_ENC, &status);
+    if (!transferir(e, DAQ_DAC_REPOSO, 0u, &status)) {
         ssSetErrorStatus(S, "daqPic: el dsPIC no respondio con el protocolo esperado. "
                             "Verifique que tenga cargado el firmware dsPicDaq y las "
                             "conexiones SPI.");
@@ -269,7 +269,7 @@ static void mdlTerminate(SimStruct *S)
     }
     if (e->abierto) {
         uint8_t status = 0;
-        (void)transferir(e, DAQ_DAC_CERO, 0u, &status);
+        (void)transferir(e, DAQ_DAC_REPOSO, 0u, &status);
         SPI_CloseChannel(e->handle);
         e->abierto = false;
     }

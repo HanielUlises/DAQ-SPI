@@ -9,7 +9,7 @@
 #   -n       tramas por prueba (100000 por omisión)
 # Por omisión los resultados van a resultados/<fecha>_<herramienta>/.
 #
-# La salida analógica queda en 0 V en todas las pruebas.
+# La salida analógica queda en reposo (VOUTA = 0 V) en todas las pruebas.
 set -uo pipefail
 
 RAIZ=$(cd "$(dirname "$0")/.." && pwd)

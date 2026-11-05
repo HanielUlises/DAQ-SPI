@@ -150,10 +150,10 @@ dsPicDaq: cada transferencia SPI son 8 bytes que llevan el voltaje al dsPIC
 y traen la posición del encoder, con encabezado y CRC. Sólo initializePic usa
 el FT2232H, con una transferencia por paso: envía el voltaje que escribirPic
 guardó en el paso anterior, aunque no cambie (si pasan más de 50 ms sin tramas
-el dsPIC lleva la salida a 0 V), y trae la posición que entrega leerPic.
+el dsPIC lleva la salida al reposo), y trae la posición que entrega leerPic.
 initializePic abre la interfaz del FT2232H por la que responde el dsPIC, hace
 que la simulación avance al ritmo del reloj de la PC y, al terminar, deja la
-salida en 0 V y muestra en la ventana de comandos una línea como:
+salida en reposo (-2.5 V, 0 V en VOUTA) y muestra en la ventana de comandos una línea como:
     initializePic: 3002 tramas, 0 errores de comunicacion, 0 pasos atrasados
 Los contadores de errores y de pasos atrasados deben quedar en 0 o muy cerca.
 

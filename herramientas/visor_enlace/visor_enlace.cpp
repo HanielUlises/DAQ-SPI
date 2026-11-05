@@ -673,14 +673,14 @@ static void barra(Visor &v)
             if (boton_color("SALIDA HABILITADA", ImVec4(0.75f, 0.1f, 0.1f, 1.0f), ImVec2(f * 11, alto.y))) {
                 v.adq.salida = false;
             }
-            ImGui::SetItemTooltip("Clic: deshabilitar (el DAC va a 0 V)");
+            ImGui::SetItemTooltip("Clic: deshabilitar (el DAC va al reposo)");
         } else {
             if (ImGui::Button("Habilitar salida", ImVec2(f * 11, alto.y))) v.adq.salida = true;
             ImGui::SetItemTooltip("El motor se mueve. El generador y el PID arrancan desde t = 0.");
         }
     } else {
         ImGui::Checkbox("salida al iniciar", &v.conf.salida);
-        ImGui::SetItemTooltip("Si no, la salida arranca en 0 V y se habilita durante la prueba.");
+        ImGui::SetItemTooltip("Si no, la salida arranca en reposo y se habilita durante la prueba.");
     }
 
     ImGui::SameLine(0.0f, f * 1.2f);
@@ -1546,7 +1546,7 @@ static void ultima_trama(Visor &v)
     const unsigned dac = ((unsigned)t.tx[DAQ_PC_DAC_H] << 8) | t.tx[DAQ_PC_DAC_L];
     ImGui::TextDisabled("     seq %u, DAC %u (%.3f V), flags %02X%s%s", t.tx[DAQ_PC_SEQ], dac,
                         dac / DAQ_DAC_ESCALA - DAQ_V_MAX, t.tx[DAQ_PC_FLAGS],
-                        (t.tx[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB) ? " salida" : " (0 V)",
+                        (t.tx[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB) ? " salida" : " (reposo)",
                         (t.tx[DAQ_PC_FLAGS] & DAQ_FLAG_RESET_ENC) ? " reset" : "");
     uint8_t dif[DAQ_TRAMA_LEN];
     for (unsigned i = 0; i < DAQ_TRAMA_LEN; i++) dif[i] = t.rx[i] ^ t.tx[i];

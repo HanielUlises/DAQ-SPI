@@ -51,7 +51,7 @@ struct Instantanea {
 class Adquisicion {
 public:
     /* Controles que la interfaz cambia durante la prueba. La salida arranca
-     * deshabilitada (0 V) salvo con Configuracion::salida; con ella
+     * deshabilitada (reposo) salvo con Configuracion::salida; con ella
      * deshabilitada el campo del DAC varía al azar, como en prueba_enlace,
      * para ejercitar el protocolo. reset_encoder pone en cero el QEI del
      * dsPIC; cero sólo mueve el origen de la posición en la PC. */
@@ -120,8 +120,8 @@ std::string comando_equivalente(const Configuracion &conf);
 /* Descripción del modelo para el registro CSV */
 std::string descripcion_modelo(const Modelo &m);
 
-/* Voltaje que representa el campo del DAC de una trama de la PC (0 V si la
- * salida está deshabilitada) */
+/* Voltaje que representa el campo del DAC de una trama de la PC (-2.5 V, el
+ * reposo, si la salida está deshabilitada) */
 double voltaje_trama(const uint8_t *tx);
 
 #endif /* ADQUISICION_H */

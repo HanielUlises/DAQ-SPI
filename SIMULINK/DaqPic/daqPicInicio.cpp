@@ -9,7 +9,7 @@
  *
  * Al iniciar pone en cero el encoder y verifica que el dsPIC responda con el
  * protocolo nuevo. Al terminar la simulación envía una trama con la salida
- * deshabilitada (0 V) y escribe en la ventana de comandos los pasos, los
+ * deshabilitada (reposo, -2.5 V) y escribe en la ventana de comandos los pasos, los
  * errores y los atrasos. Sin un bloque daqPicEscribir en el modelo, la salida
  * permanece deshabilitada.
  *
@@ -161,7 +161,7 @@ static void mdlStart(SimStruct *S)
     Estado *e = new Estado();
     ssGetPWork(S)[0] = e;
 
-    e->comun.dac = DAQ_DAC_CERO;
+    e->comun.dac = DAQ_DAC_REPOSO;
 #ifdef DAQ_INTERFAZ_ANTERIOR
     /* El periodo heredado ya está resuelto. Si el bloque quedó en tiempo
      * continuo (sin bloques discretos en el modelo) se ejecuta en cada paso
@@ -216,8 +216,8 @@ static void mdlStart(SimStruct *S)
      * respuesta refleja el estado previo y se descarta. La segunda confirma
      * que el dsPIC responde con el protocolo nuevo y entrega la posición 0. */
     uint8_t status = 0;
-    (void)transferir(e, DAQ_DAC_CERO, DAQ_FLAG_RESET_ENC, &status);
-    if (!transferir(e, DAQ_DAC_CERO, 0u, &status)) {
+    (void)transferir(e, DAQ_DAC_REPOSO, DAQ_FLAG_RESET_ENC, &status);
+    if (!transferir(e, DAQ_DAC_REPOSO, 0u, &status)) {
         ssSetErrorStatus(S, DAQ_NOMBRE ": el dsPIC no respondio con el protocolo esperado. "
                             "Verifique que tenga cargado el firmware dsPicDaq y las "
                             "conexiones SPI.");
@@ -280,7 +280,7 @@ static void mdlUpdate(SimStruct *S, int_T tid)
         errores &= (uint8_t)~DAQ_STATUS_VIGILANCIA;
     }
 
-    const uint16_t dac = e->comun.salida ? e->comun.dac : DAQ_DAC_CERO;
+    const uint16_t dac = e->comun.salida ? e->comun.dac : DAQ_DAC_REPOSO;
     const uint8_t flags = e->comun.salida ? DAQ_FLAG_SALIDA_HAB : 0u;
 
     uint8_t status = 0;
@@ -305,7 +305,7 @@ static void mdlTerminate(SimStruct *S)
     }
     if (e->abierto) {
         uint8_t status = 0;
-        (void)transferir(e, DAQ_DAC_CERO, 0u, &status);
+        (void)transferir(e, DAQ_DAC_REPOSO, 0u, &status);
         SPI_CloseChannel(e->handle);
         e->abierto = false;
     }

@@ -71,7 +71,7 @@ static void esclavo_transferir(struct esclavo *e, const uint8_t *mosi, uint8_t *
         }
         e->dac = (uint16_t)((mosi[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB)
                                 ? ((unsigned)mosi[DAQ_PC_DAC_H] << 8) | mosi[DAQ_PC_DAC_L]
-                                : DAQ_DAC_CERO);
+                                : DAQ_DAC_REPOSO);
         e->en_falla = 0;    /* trama válida: se reinicia la vigilancia */
     }
     esclavo_construir_respuesta(e);
@@ -84,7 +84,7 @@ static void esclavo_vigilancia(struct esclavo *e)
     if (!e->en_falla) {
         e->en_falla = 1;
         e->status_pendiente |= DAQ_STATUS_VIGILANCIA;
-        e->dac = DAQ_DAC_CERO;
+        e->dac = DAQ_DAC_REPOSO;
     }
 }
 
@@ -233,17 +233,20 @@ static void prueba_voltaje(void)
 {
     const double nan = 0.0 / 0.0;
 
-    /* VOUTA = (V + 2.5) / 2 con VREFH = 3.3 V */
+    /* valor = 13107 (V + 2.5), toda la escala del DAC */
+    VERIFICA(DAQ_DAC_CERO == 32767u);
+    VERIFICA(DAQ_DAC_REPOSO == 0u);
+    VERIFICA(daq_voltaje_a_dac(-DAQ_V_MAX) == DAQ_DAC_REPOSO);
     VERIFICA(daq_voltaje_a_dac(-2.5) == 0u);
-    VERIFICA(daq_voltaje_a_dac(-2.0) == 4964u);     /* 0.25 V */
-    VERIFICA(daq_voltaje_a_dac(0.0) == DAQ_DAC_CERO); /* 1.25 V */
-    VERIFICA(daq_voltaje_a_dac(1.0) == 34753u);     /* 1.75 V */
-    VERIFICA(daq_voltaje_a_dac(2.5) == 49648u);     /* 2.5 V */
+    VERIFICA(daq_voltaje_a_dac(-2.0) == 6553u);     /* 0.33 V */
+    VERIFICA(daq_voltaje_a_dac(0.0) == DAQ_DAC_CERO); /* 1.65 V */
+    VERIFICA(daq_voltaje_a_dac(1.0) == 45874u);     /* 2.31 V */
+    VERIFICA(daq_voltaje_a_dac(2.5) == 65535u);     /* 3.3 V */
 
     /* Saturación y NaN */
     VERIFICA(daq_voltaje_a_dac(-10.0) == 0u);
-    VERIFICA(daq_voltaje_a_dac(10.0) == 49648u);
-    VERIFICA(daq_voltaje_a_dac(nan) == DAQ_DAC_CERO);
+    VERIFICA(daq_voltaje_a_dac(10.0) == 65535u);
+    VERIFICA(daq_voltaje_a_dac(nan) == DAQ_DAC_REPOSO);
 }
 
 static void prueba_trama_pic(void)
@@ -321,10 +324,10 @@ static void prueba_secuencia(void)
     VERIFICA(daq_leer_trama_pic(miso, &seq, &pos, &status) == 0);
     VERIFICA(status == DAQ_STATUS_ERR_LONGITUD);
 
-    /* Salida deshabilitada: el DAC va a 0 V */
+    /* Salida deshabilitada: el DAC va al reposo */
     daq_armar_trama_pc(mosi, 0x14u, 0xFFFFu, 0u);
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
-    VERIFICA(e.dac == DAQ_DAC_CERO);
+    VERIFICA(e.dac == DAQ_DAC_REPOSO);
 
     /* Puesta en cero del encoder: se refleja en la respuesta siguiente */
     e.posicion = 5000;
@@ -417,9 +420,9 @@ static void prueba_vigilancia(void)
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
     VERIFICA(e.dac == 60000u);
 
-    /* La PC deja de enviar: el DAC va a 0 V y la bandera se levanta una vez */
+    /* La PC deja de enviar: el DAC va al reposo y la bandera se levanta una vez */
     esclavo_vigilancia(&e);
-    VERIFICA(e.dac == DAQ_DAC_CERO);
+    VERIFICA(e.dac == DAQ_DAC_REPOSO);
     esclavo_vigilancia(&e);
     esclavo_construir_respuesta(&e);
     VERIFICA(daq_leer_trama_pic(e.tx, &seq, &pos, &status) == 0);
@@ -432,7 +435,7 @@ static void prueba_vigilancia(void)
     daq_armar_trama_pc(mosi, 2u, 50000u, DAQ_FLAG_SALIDA_HAB);
     mosi[DAQ_PC_CRC] ^= 0xFFu;
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
-    VERIFICA(e.dac == DAQ_DAC_CERO);
+    VERIFICA(e.dac == DAQ_DAC_REPOSO);
     VERIFICA(e.en_falla);
 
     /* La comunicación se recupera con la siguiente trama válida */
@@ -466,14 +469,14 @@ static void prueba_reinicio(void)
     esclavo_arrancar(&e, DAQ_REINICIO_TRAMPA_DMA);
 
     /* La respuesta inicial es la de arranque, sin causa */
-    daq_armar_trama_pc(mosi, 7u, DAQ_DAC_CERO, 0u);
+    daq_armar_trama_pc(mosi, 7u, DAQ_DAC_REPOSO, 0u);
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
     VERIFICA(daq_leer_trama_pic(miso, &seq, &pos, &status) == 0);
     VERIFICA(seq == 0u);
     VERIFICA(status == 0u);
 
     /* La siguiente trae la causa junto con las banderas de error pendientes */
-    daq_armar_trama_pc(mosi, 8u, DAQ_DAC_CERO, 0u);
+    daq_armar_trama_pc(mosi, 8u, DAQ_DAC_REPOSO, 0u);
     mosi[DAQ_PC_CRC] ^= 0xFFu;
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
     VERIFICA(daq_leer_trama_pic(miso, &seq, &pos, &status) == 0);
@@ -482,11 +485,11 @@ static void prueba_reinicio(void)
     VERIFICA((status & ~DAQ_STATUS_REINICIO) == 0u);
 
     /* Se reporta una sola vez */
-    daq_armar_trama_pc(mosi, 9u, DAQ_DAC_CERO, 0u);
+    daq_armar_trama_pc(mosi, 9u, DAQ_DAC_REPOSO, 0u);
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
     VERIFICA(daq_leer_trama_pic(miso, &seq, &pos, &status) == 0);
     VERIFICA(status == DAQ_STATUS_ERR_CRC);
-    daq_armar_trama_pc(mosi, 10u, DAQ_DAC_CERO, 0u);
+    daq_armar_trama_pc(mosi, 10u, DAQ_DAC_REPOSO, 0u);
     esclavo_transferir(&e, mosi, miso, DAQ_TRAMA_LEN);
     VERIFICA(daq_leer_trama_pic(miso, &seq, &pos, &status) == 0);
     VERIFICA(status == 0u);
@@ -511,7 +514,7 @@ static void prueba_canal(void)
     VERIFICA(canales_falsos[0].tramas == 0u && !canales_falsos[0].abierto);
     /* Las tramas de prueba no habilitan la salida ni tocan el encoder */
     VERIFICA(canales_falsos[1].tramas >= 2u);
-    VERIFICA(e.dac == DAQ_DAC_CERO && e.posicion == 1234);
+    VERIFICA(e.dac == DAQ_DAC_REPOSO && e.posicion == 1234);
 
     /* dsPIC cableado a la interfaz B */
     canales_reiniciar();

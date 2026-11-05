@@ -6,7 +6,7 @@
  * además la duración de cada transferencia. El criterio de aceptación es la
  * ausencia de errores en al menos 100 000 tramas.
  *
- * Por omisión la salida analógica queda deshabilitada (0 V) aunque el campo
+ * Por omisión la salida analógica queda deshabilitada (reposo, VOUTA = 0 V) aunque el campo
  * del DAC varía, de modo que se ejercita el protocolo sin mover el motor. Con
  * -salida se envía una rampa triangular de +/-1 V para verificarla con
  * osciloscopio. Con -voltaje V la salida se mantiene en V volts durante toda
@@ -144,7 +144,7 @@ int main(int argc, char **argv)
                  (unsigned)daq_voltaje_a_dac(voltaje));
     } else {
         snprintf(texto_salida, sizeof texto_salida, "%s",
-                 salida ? "rampa +/-1 V" : "deshabilitada (0 V)");
+                 salida ? "rampa +/-1 V" : "deshabilitada (reposo)");
     }
     printf("Tramas: %lu, SCK: %lu kHz, periodo: %s, salida: %s%s\n", total,
            (unsigned long)(reloj / 1000u),

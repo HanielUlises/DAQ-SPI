@@ -301,7 +301,7 @@ static inline bool enlace_abrir(DWORD reloj, bool lazo, FT_HANDLE *h, char *erro
     return true;
 }
 
-/* Deja la salida en 0 V con una trama de reposo y cierra el canal */
+/* Deja la salida en reposo (VOUTA = 0 V) con una trama y cierra el canal */
 static inline void enlace_cerrar(FT_HANDLE h, bool lazo, uint8_t seq)
 {
     uint8_t tx[DAQ_TRAMA_LEN];
@@ -313,7 +313,7 @@ static inline void enlace_cerrar(FT_HANDLE h, bool lazo, uint8_t seq)
 #else
     (void)lazo;
 #endif
-    daq_armar_trama_pc(tx, seq, DAQ_DAC_CERO, 0u);
+    daq_armar_trama_pc(tx, seq, DAQ_DAC_REPOSO, 0u);
     SPI_ReadWrite(h, rx, tx, DAQ_TRAMA_LEN, &n, kOpciones);
     SPI_CloseChannel(h);
     Cleanup_libMPSSE();

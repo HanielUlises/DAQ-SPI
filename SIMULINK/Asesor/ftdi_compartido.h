@@ -22,7 +22,7 @@ struct HandleFTDI {
 
     // --- DAQ-SPI: lo que viaja en cada trama ---
     uint16_t valorDac;      // código del DAC que envía escribirPic
-    bool salida;            // false: el dsPIC deja el DAC en 0 V
+    bool salida;            // false: el dsPIC deja el DAC en reposo (-2.5 V)
     uint8_t secuencia;      // número de la última trama enviada
     int32_t posicion;       // última posición del encoder recibida
     bool hayPosicion;       // ya llegó al menos una posición válida
@@ -36,7 +36,7 @@ struct HandleFTDI {
 // preparó al terminar la trama anterior. Cada transferencia escribe y lee a la
 // vez y tarda cerca de 1 ms, así que sólo initializePic la llama, una vez por
 // paso: con una en escribirPic y otra en leerPic un paso de 1 ms tardaba el
-// doble. Si pasan más de 50 ms sin tramas el dsPIC lleva el DAC a 0 V.
+// doble. Si pasan más de 50 ms sin tramas el dsPIC lleva el DAC al reposo.
 // Devuelve false si la respuesta no es válida.
 static inline bool transferenciaPic(HandleFTDI *hw)
 {
@@ -48,7 +48,7 @@ static inline bool transferenciaPic(HandleFTDI *hw)
 
     const uint8_t anterior = hw->secuencia++;
     daq_armar_trama_pc(bufferTx, hw->secuencia,
-                       hw->salida ? hw->valorDac : (uint16_t)DAQ_DAC_CERO,
+                       hw->salida ? hw->valorDac : (uint16_t)DAQ_DAC_REPOSO,
                        hw->salida ? DAQ_FLAG_SALIDA_HAB : 0u);
 
     FT_STATUS status = SPI_ReadWrite(

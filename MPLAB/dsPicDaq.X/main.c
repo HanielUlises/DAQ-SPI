@@ -28,8 +28,8 @@ int main(void)
     QEI1_Enable();
 
     dac_inicializar();
-    dac_escribir(DAQ_DAC_CERO);
-    ultimo = DAQ_DAC_CERO;
+    dac_escribir(DAQ_DAC_REPOSO);
+    ultimo = DAQ_DAC_REPOSO;
 
     enlace_inicializar();
 

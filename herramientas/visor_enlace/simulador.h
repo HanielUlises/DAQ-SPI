@@ -30,7 +30,8 @@ public:
     {
         seq_eco_ = 0u;
         status_ = 0u;
-        dac_ = DAQ_DAC_CERO;
+        dac_ = DAQ_DAC_REPOSO;
+        salida_ = false;
         en_falla_ = true;
         posicion_ = 0.0;
         velocidad_ = 0.0;
@@ -45,7 +46,8 @@ public:
         if (!en_falla_ && t_us - t_valida_ > kVigilanciaUs) {
             en_falla_ = true;
             status_ |= DAQ_STATUS_VIGILANCIA;
-            dac_ = DAQ_DAC_CERO;
+            dac_ = DAQ_DAC_REPOSO;
+            salida_ = false;
         }
 
         uint8_t recibido[DAQ_TRAMA_LEN];
@@ -63,9 +65,10 @@ public:
             if (recibido[DAQ_PC_FLAGS] & DAQ_FLAG_RESET_ENC) {
                 posicion_ = 0.0;
             }
-            dac_ = (recibido[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB)
+            salida_ = (recibido[DAQ_PC_FLAGS] & DAQ_FLAG_SALIDA_HAB) != 0u;
+            dac_ = salida_
                        ? (uint16_t)((recibido[DAQ_PC_DAC_H] << 8) | recibido[DAQ_PC_DAC_L])
-                       : (uint16_t)DAQ_DAC_CERO;
+                       : (uint16_t)DAQ_DAC_REPOSO;
             en_falla_ = false;
             t_valida_ = t_us;
         }
@@ -91,7 +94,8 @@ private:
     uint8_t tx_[DAQ_TRAMA_LEN];
     uint8_t seq_eco_ = 0u;
     uint8_t status_ = 0u;
-    uint16_t dac_ = DAQ_DAC_CERO;
+    uint16_t dac_ = DAQ_DAC_REPOSO;
+    bool salida_ = false;
     bool en_falla_ = true;
     double t_valida_ = 0.0;
     double t_anterior_ = 0.0;
@@ -118,7 +122,9 @@ private:
         double dt = (t_us - t_anterior_) * 1e-6;
         t_anterior_ = t_us;
         if (dt <= 0.0 || dt > 0.1) return;
-        const double v = dac_ / DAQ_DAC_ESCALA - DAQ_V_MAX;
+        /* Supone el motor sin impulso en reposo (VOUTA = 0 V); no modela la
+         * etapa analógica que haya entre el DAC y el motor */
+        const double v = salida_ ? dac_ / DAQ_DAC_ESCALA - DAQ_V_MAX : 0.0;
         const double a = dt / kTau < 1.0 ? dt / kTau : 1.0;
         velocidad_ += (kGanancia * v - velocidad_) * a;
         posicion_ += velocidad_ * dt;

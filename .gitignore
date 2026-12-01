@@ -67,9 +67,11 @@ compile_commands.json
 # Ejecutable de las pruebas del protocolo
 protocolo/prueba_protocolo
 protocolo/prueba_protocolo.exe
+protocolo/prueba_protocolo_fase2
 
 # Ejecutable de prueba_enlace en Linux
 herramientas/prueba_enlace/prueba_enlace
+herramientas/prueba_enlace/prueba_enlace_fase2
 
 # Pruebas del enlace: se versionan los reportes (PDF), las notas y la salida
 # de prueba_enlace; los registros CSV y los archivos intermedios se regeneran.
@@ -79,6 +81,9 @@ __pycache__/
 
 # Binarios del visor y de sus pruebas
 herramientas/visor_enlace/visor_enlace
+herramientas/visor_enlace/visor_enlace_fase2
+herramientas/panel_fase2/panel_fase2
+herramientas/panel_fase2/obj/
 herramientas/visor_enlace/prueba_bits
 herramientas/visor_enlace/prueba_control
 herramientas/visor_enlace/obj/
@@ -89,3 +94,24 @@ herramientas/arnes_simulink/arnes
 herramientas/arnes_simulink/obj/
 
 docs/
+
+# Archivos que generan MPLAB X y MCC (sólo dentro de MPLAB/)
+MPLAB/**/.generated_files/
+MPLAB/**/build/
+MPLAB/**/dist/
+MPLAB/**/nbproject/
+MPLAB/**/Makefile*
+MPLAB/**/Package-*
+MPLAB/**/private/
+MPLAB/**/_build/
+MPLAB/**/cmake/**/.generated/*
+MPLAB/**/cmake/**/CMake*
+!MPLAB/**/cmake/**/user.cmake
+MPLAB/**/out/
+
+# Lo que la extensión de MPLAB para VS Code genera en la raíz del repositorio
+/_build/
+/out/
+/cmake/**/.generated/
+/cmake/**/CMake*
+!/cmake/**/user.cmake

@@ -45,14 +45,49 @@ a medias a través de la entrada `SYNC` (que el dsPIC mantiene en alto), no
 acepta escrituras y `VOUTA` permanece en 0 V.
 
 En reposo (arranque del dsPIC, inicio y fin de la simulación, salida
-deshabilitada y vigilancia) el DAC recibe el código de −2.5 V, con el que el
-multímetro marca 0 V en `VOUTA`.
+deshabilitada y vigilancia) el DAC recibe el código de 0 V de la escala
+(medio rango, 32767), con el que el multímetro marca 1.65 V en `VOUTA`.
 
 Cada actualización consiste en una trama de 24 bits enmarcada por `SYNC` en
 nivel bajo: un byte de control seguido del código de 16 bits recibido desde la
 PC. El byte de control `0x10` selecciona la dirección 0 (`A1 = A0 = 0`), el
 canal A y el modo de actualización inmediata de un solo canal, por lo que la
 salida utilizada es `VOUTA`. Los canales B, C y D no se emplean.
+
+### Convertidor analógico-digital (en pruebas)
+
+Las entradas analógicas las dará un ADS8343 de Texas Instruments, convertidor
+de cuatro canales y 16 bits en encapsulado SSOP-16 (sirve el mismo adaptador
+PA0017C). Se prueba de dos maneras:
+
+- **Aislado:** el proyecto
+  `MPLAB/Melody Example ADCC_Examples_Original.X/Melody Example ADCC_Examples_Original.X/Melody Example ADCC_Examples_Original.X`
+  lee los cuatro canales y los envía por UART1 (RC10). Ahí `CS` va en RB10.
+- **En el enlace (fase 2):** `MPLAB/dsPicDaq.X/compilar.sh fase2` genera
+  `MPLAB/dsPicDaqFase2.hex`, que es `dsPicDaq` más el ADC, con trama de 16
+  bytes; `prueba_enlace_fase2` imprime los canales en mV y
+  `visor_enlace_fase2` (`make -C herramientas/visor_enlace fase2`) los
+  muestra en vivo y los grafica en el Scope. Ahí `CS` va en
+  **RB7**. La fase 1 (`dsPicDaq.hex`, Simulink, visor) no cambia. El
+  procedimiento está en [PRUEBAS.md](PRUEBAS.md#5-fase-2-enlace-con-el-ads8343).
+
+Comparte SCK2 (RB0) y SDO2 (RB2) con el DAC, entrega el resultado por SDI2
+(RB1) y tiene su propio `CS` (RB10 en la prueba aislada; RB7 en la fase 2,
+porque en `dsPicDaq` RB10 es SS1). El ADS8343 toma DIN en el
+flanco de subida (`CKE = 1`) y el DAC8554 en el de bajada (`CKE = 0`), por lo
+que el modo de SPI2 se cambia antes de cada transferencia.
+
+Se alimenta de VTG (terminales 1 y 9; GND en 10 y 11, `SHDN` en 7 a VTG).
+VREF (terminal 8) y COM (terminal 6) van a 1.65 V, obtenidos de VTG con un
+divisor de dos resistencias de 56 kΩ y un capacitor de 1 µF del nodo a GND
+(no van a GND); la hoja de datos limita VREF a VCC/2. El voltaje medido en el
+nodo se escribe en `ADS8343_VREF_MV` y `ADS8343_COM_MV` del `main.c` de la
+prueba. Ver la sección del ADS8343 en `docs/informe.pdf`. Con esa
+referencia cada canal (CH0 a CH3, terminales 2 a 5) mide de 0 a 3.3 V contra
+GND. Cada conversión es una trama de 32 relojes: el byte de control
+(`0x97`, `0xD7`, `0xA7` y `0xE7` para CH0 a CH3, con reloj externo), un ciclo
+de `BUSY` y los 16 bits del resultado en complemento a dos (`0x8000` = 0 V,
+`0x0000` = 1.65 V, `0x7FFF` = 3.3 V).
 
 ## Conexiones
 
@@ -258,7 +293,7 @@ programa de prueba y un analizador lógico:
 `herramientas/prueba_enlace` envía tramas sin Simulink y contabiliza los
 errores de encabezado, CRC y número de secuencia, así como los que reporta el
 dsPIC. Mide también la duración de cada transferencia. Por omisión la salida
-analógica permanece en reposo (`VOUTA` = 0 V); la opción `-salida` genera una rampa de ±1 V para
+analógica permanece en reposo (`VOUTA` = 1.65 V); la opción `-salida` genera una rampa de ±1 V para
 verificarla con osciloscopio. Las instrucciones de compilación se encuentran
 en el encabezado del archivo.
 
@@ -278,7 +313,7 @@ tiene la EEPROM reprogramada como `2099:0001`; en Linux,
 `SIMULINK/DaqPic` contiene la S-Function `daqPic`, que sustituye a
 `initializePic`, `leerPic` y `escribirPic`. El bloque abre el FT2232H, ejecuta
 una transferencia por paso y, al terminar la simulación, deja la salida en
-reposo (`VOUTA` = 0 V). Al iniciar verifica que el dsPIC responda con el protocolo nuevo.
+reposo (`VOUTA` = 1.65 V). Al iniciar verifica que el dsPIC responda con el protocolo nuevo.
 
 | Puerto | Señal |
 |---|---|

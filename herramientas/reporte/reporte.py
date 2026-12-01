@@ -108,6 +108,10 @@ def leer(ruta):
             'res': r['resultado'],
             'status': int(r['status'], 16) if r['status'] else None,
         })
+    if filas and len(filas[0]['miso']) != TRAMA_LEN:
+        sys.exit(f'{ruta}: tramas de {len(filas[0]["miso"])} bytes. El reporte sólo '
+                 f'conoce la trama de {TRAMA_LEN} bytes de la fase 1 '
+                 '(prueba_enlace_fase2 aún no tiene reporte).')
     return meta, filas
 
 

@@ -134,8 +134,8 @@ static void mdlOutputs(SimStruct *S, int_T tid) {
 
 static void mdlTerminate(SimStruct *S) {
     if (miHardware.abierto) {
-        // --- DAQ-SPI: la última trama deja la salida en reposo: -2.5 V, que
-        // son 0 V en VOUTA (DAQ_DAC_REPOSO) ---
+        // --- DAQ-SPI: la última trama deja la salida en reposo: 0 V, que
+        // son 1.65 V en VOUTA (DAQ_DAC_REPOSO) ---
         miHardware.salida = false;
         transferenciaPic(&miHardware);
         ssPrintf("initializePic: %lu tramas, %lu errores de comunicacion, %lu pasos atrasados\n",

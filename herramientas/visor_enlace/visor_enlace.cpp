@@ -73,6 +73,10 @@ struct Muestra {
     float u;            /* voltaje enviado al DAC, V */
     float r;            /* referencia, cuentas; NAN si no hay */
     int32_t y;          /* posición relativa al origen, cuentas */
+#ifdef DAQ_FASE2
+    int16_t adc[DAQ_ADC_CANALES];   /* códigos del ADS8343 */
+    bool adc_valido;
+#endif
 };
 
 /* Buffer circular con las últimas muestras, en orden de tiempo */
@@ -315,10 +319,23 @@ enum Fin { FIN_TIEMPO, FIN_TRAMAS, FIN_NUNCA, FIN_NUM };
 static const char *const kFines[FIN_NUM] = {"tiempo final [s]", "tramas", "sin límite"};
 
 /* Displays del Scope */
+#ifdef DAQ_FASE2
+enum Display { DISP_U, DISP_Y, DISP_E, DISP_DT, DISP_ADC, DISP_NUM };
+static const char *const kDisplays[DISP_NUM] = {
+    "voltaje u", "posición y (y referencia r)", "error e = r − y", "duración de la transferencia dt",
+    "entradas analógicas (ADS8343)",
+};
+/* Colores de CH0..CH3, en el Scope y en el panel */
+static const ImVec4 kColorCanal[DAQ_ADC_CANALES] = {
+    ImVec4(1.0f, 1.0f, 0.0f, 1.0f), ImVec4(0.0f, 1.0f, 1.0f, 1.0f),
+    ImVec4(1.0f, 0.0f, 1.0f, 1.0f), ImVec4(0.25f, 1.0f, 0.25f, 1.0f),
+};
+#else
 enum Display { DISP_U, DISP_Y, DISP_E, DISP_DT, DISP_NUM };
 static const char *const kDisplays[DISP_NUM] = {
     "voltaje u", "posición y (y referencia r)", "error e = r − y", "duración de la transferencia dt",
 };
+#endif
 
 struct Visor {
     Adquisicion adq;
@@ -359,8 +376,18 @@ struct Visor {
     std::string causa_disparo;
     bool histograma_log = true;
     bool dt_log = false;
+#ifdef DAQ_FASE2
+    bool mostrar[DISP_NUM] = {true, true, true, true, true};
+    float filas[DISP_NUM] = {1.0f, 1.2f, 0.8f, 1.0f, 1.4f};
+
+    /* ADS8343: VREF y COM medidos en el nodo del divisor, canales a graficar */
+    double vref_mv = DAQ_ADC_VREF_MV;
+    double com_mv = DAQ_ADC_COM_MV;
+    bool ver_canal[DAQ_ADC_CANALES] = {true, true, true, true};
+#else
     bool mostrar[DISP_NUM] = {true, true, true, true};
     float filas[DISP_NUM] = {1.0f, 1.2f, 0.8f, 1.0f};
+#endif
     float fraccion_displays = 0.74f;    /* alto de los displays sobre el panel derecho */
     bool terminada = false;             /* la prueba terminó y ya se extrajeron todas sus tramas */
 
@@ -465,6 +492,10 @@ static void procesar(Visor &v, const Paso &p)
     m.u = (float)voltaje_trama(t.tx);
     m.r = p.r;
     m.y = p.y;
+#ifdef DAQ_FASE2
+    memcpy(m.adc, p.adc, sizeof m.adc);
+    m.adc_valido = p.adc_valido;
+#endif
     v.hist.agregar(m);
 
     int cubeta = (int)(t.dt_us / kAnchoFino);
@@ -523,7 +554,7 @@ static void exportar(Visor &v)
     }
     const double escala = v.modelo.escala();
     const bool mat = termina_en(v.ruta_exportar, ".mat");
-    std::vector<Columna> c(mat ? 7 : 6);
+    std::vector<Columna> c(6);
     c[0].nombre = "t";
     c[1].nombre = "u";
     c[2].nombre = "y";
@@ -540,10 +571,24 @@ static void exportar(Visor &v)
         c[4].datos.push_back(r - y);
         c[5].datos.push_back(m.dt * 1e-6);
     }
+#ifdef DAQ_FASE2
+    /* Entradas del ADS8343 en mV contra GND, con el VREF y el COM del panel */
+    for (unsigned k = 0; k < DAQ_ADC_CANALES; k++) {
+        Columna col;
+        col.nombre = "ch" + std::to_string(k);
+        for (size_t i = i0; i < i1; i++) {
+            const Muestra &m = v.hist[i];
+            col.datos.push_back(m.adc_valido ? daq_adc_a_mv(m.adc[k], v.vref_mv, v.com_mv) : NAN);
+        }
+        c.push_back(col);
+    }
+#endif
     /* Cuentas por unidad de posición: en el .mat como variable, en el CSV como comentario */
     if (mat) {
-        c[6].nombre = "escala";
-        c[6].datos.push_back(escala);
+        Columna col;
+        col.nombre = "escala";
+        col.datos.push_back(escala);
+        c.push_back(col);
     }
     char buf[200];
     snprintf(buf, sizeof buf,
@@ -551,6 +596,11 @@ static void exportar(Visor &v)
              "r y e valen NaN sin lazo cerrado con la salida habilitada",
              unidad(v));
     std::string comentario = buf + std::string("\n") + descripcion_modelo(v.modelo);
+#ifdef DAQ_FASE2
+    snprintf(buf, sizeof buf, "\nch0..ch3 [mV] contra GND (ADS8343, VREF %.0f mV, COM %.0f mV)",
+             v.vref_mv, v.com_mv);
+    comentario += buf;
+#endif
     snprintf(buf, sizeof buf, "\nescala = %.17g", escala);
     comentario += buf;
     std::string error;
@@ -685,6 +735,12 @@ static void barra(Visor &v)
 
     ImGui::SameLine(0.0f, f * 1.2f);
     ImGui::Checkbox("diagrama", &v.ver_diagrama);
+#ifdef DAQ_FASE2
+    ImGui::SameLine(0.0f, f * 1.2f);
+    ImGui::TextColored(kNaranja, "FASE 2 · ADS8343");
+    ImGui::SetItemTooltip("Trama de 16 bytes con los cuatro canales del ADS8343. Requiere en el "
+                          "dsPIC MPLAB/dsPicDaqFase2.hex; con dsPicDaq.hex usa visor_enlace.");
+#endif
 }
 
 /* Barra de estado al pie, como la de Simulink */
@@ -1066,6 +1122,100 @@ static void panel_estado(Visor &v)
 
 static void ultima_trama(Visor &v);
 
+#ifdef DAQ_FASE2
+/* Entradas analógicas: último valor de cada canal, con su barra de 0 a
+ * 3.3 V, y mínimo, media y máximo desde el inicio de la prueba */
+static void panel_adc(Visor &v)
+{
+    const float f = ImGui::GetFontSize();
+    ImGui::SetNextItemWidth(f * 5);
+    ImGui::InputDouble("VREF [mV]", &v.vref_mv, 0.0, 0.0, "%.0f");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(f * 5);
+    ImGui::InputDouble("COM [mV]", &v.com_mv, 0.0, 0.0, "%.0f");
+    ayuda("Voltaje medido con el multímetro en el nodo del divisor (terminales 8 y 6 del "
+          "ADS8343). Sólo cambia la conversión a mV en la PC; se puede ajustar con la prueba "
+          "en curso.");
+
+    const Muestra *m = v.hist.size() > 0 ? &v.hist[v.hist.size() - 1] : NULL;
+    const bool hay = m != NULL && m->adc_valido;
+    const double escala_mv = 2.0 * v.vref_mv;   /* de COM - VREF a COM + VREF */
+    if (ImGui::BeginTable("adc", 4, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("canal");
+        ImGui::TableSetupColumn("mV", ImGuiTableColumnFlags_WidthFixed, f * 4.5f);
+        ImGui::TableSetupColumn("barra", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("código", ImGuiTableColumnFlags_WidthFixed, f * 3.8f);
+        for (unsigned c = 0; c < DAQ_ADC_CANALES; c++) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            char nombre[16];
+            snprintf(nombre, sizeof nombre, "CH%u##ver", c);
+            ImGui::PushID((int)c);
+            ImGui::PushStyleColor(ImGuiCol_Text, kColorCanal[c]);
+            ImGui::Checkbox(nombre, &v.ver_canal[c]);
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("Graficar CH%u en el Scope (terminal %u del ADS8343)", c, c + 2);
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            if (hay) {
+                const double mv = daq_adc_a_mv(m->adc[c], v.vref_mv, v.com_mv);
+                ImGui::Text("%6.0f", mv);
+                ImGui::TableNextColumn();
+                const double fr = escala_mv > 0.0 ? (mv - (v.com_mv - v.vref_mv)) / escala_mv : 0.0;
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
+                                      ImVec4(kColorCanal[c].x * 0.7f, kColorCanal[c].y * 0.7f,
+                                             kColorCanal[c].z * 0.7f, 1.0f));
+                ImGui::ProgressBar((float)std::max(0.0, std::min(1.0, fr)),
+                                   ImVec2(-1, ImGui::GetFrameHeight() * 0.8f), "");
+                ImGui::PopStyleColor();
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%6d", m->adc[c]);
+            } else {
+                ImGui::TextDisabled("—");
+                ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    const EstadoPrueba &e = v.inst.e;
+    if (e.adc_n > 0) {
+        ImGui::TextDisabled("Desde el inicio (%lu lecturas), mV:", e.adc_n);
+        bool todos_cero = true, todos_menos_uno = true;
+        for (unsigned c = 0; c < DAQ_ADC_CANALES; c++) {
+            ImGui::TextDisabled("  CH%u  mín %5.0f  media %5.0f  máx %5.0f", c,
+                                daq_adc_a_mv(e.adc_min[c], v.vref_mv, v.com_mv),
+                                daq_adc_a_mv((int16_t)(e.adc_suma[c] / (double)e.adc_n), v.vref_mv, v.com_mv),
+                                daq_adc_a_mv(e.adc_max[c], v.vref_mv, v.com_mv));
+            if (e.adc_min[c] != 0 || e.adc_max[c] != 0) todos_cero = false;
+            if (e.adc_min[c] != -1 || e.adc_max[c] != -1) todos_menos_uno = false;
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        if (todos_cero && e.adc_n > 100) {
+            ImGui::TextColored(kNaranja, "Todos los códigos son 0 (DOUT siempre en bajo): el ADC no "
+                                         "convierte. Revisa CS (RB7 → 15), DIN (RB2 → 14), DCLK "
+                                         "(RB0 → 16) y SHDN (7) a 3.3 V.");
+        } else if (todos_menos_uno && e.adc_n > 100) {
+            ImGui::TextColored(kNaranja, "Todos los códigos son −1 (DOUT siempre en alto): revisa "
+                                         "DOUT (12 → RB1).");
+        }
+        ImGui::PopTextWrapPos();
+    } else if (v.conf.modo != MODO_LAZO) {
+        const Contadores &c = e.c;
+        ImGui::PushTextWrapPos(0.0f);
+        if (c.tramas > 50 && c.err_inicio + c.err_crc + c.err_usb >= c.tramas - 1) {
+            ImGui::TextColored(kNaranja, "Ninguna respuesta válida. ¿El dsPIC tiene "
+                                         "MPLAB/dsPicDaqFase2.hex? Con dsPicDaq.hex usa visor_enlace.");
+        } else {
+            ImGui::TextDisabled("Sin lecturas todavía.");
+        }
+        ImGui::PopTextWrapPos();
+    }
+}
+#endif
+
 /* Parámetros del bloque seleccionado, como el Property Inspector */
 static void inspector(Visor &v)
 {
@@ -1114,6 +1264,11 @@ static void inspector(Visor &v)
     }
 
     ImGui::Spacing();
+#ifdef DAQ_FASE2
+    if (ImGui::CollapsingHeader("Entradas analógicas (ADS8343)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        panel_adc(v);
+    }
+#endif
     if (b != BLOQUE_ERRORES && b != BLOQUE_ATRASOS &&
         ImGui::CollapsingHeader("Contadores", ImGuiTreeNodeFlags_DefaultOpen)) {
         panel_contadores(v);
@@ -1265,6 +1420,35 @@ static void displays(Visor &v, float alto)
                 ImPlot::EndPlot();
             }
             break;
+#ifdef DAQ_FASE2
+        case DISP_ADC:
+            if (ImPlot::BeginPlot("Entradas analógicas ADS8343 [mV]", ImVec2(-1, 0))) {
+                /* Escala fija de 0 a 3.3 V, como un osciloscopio: con autoescala
+                 * un canal en GND o en 3.3 V queda pegado al borde. Escalar Y
+                 * la ajusta a los datos. */
+                ImPlot::SetupAxes(NULL, "mV", ImPlotAxisFlags_NoLabel, 0);
+                ImPlot::SetupAxisLinks(ImAxis_X1, &v.x_min, &v.x_max);
+                ImPlot::SetupAxisLimits(ImAxis_Y1, -150.0, 3450.0, ImPlotCond_Once);
+                if (v.escalar_y) ImPlot::SetNextAxisToFit(ImAxis_Y1);
+                ImPlot::SetupLegend(ImPlotLocation_NorthWest, ImPlotLegendFlags_Horizontal);
+                const double vref = v.vref_mv, com = v.com_mv;
+                for (unsigned c = 0; c < DAQ_ADC_CANALES; c++) {
+                    if (!v.ver_canal[c]) continue;
+                    decimar(v.hist, j0, i1, columnas,
+                            [c, vref, com](const Muestra &m) {
+                                return m.adc_valido ? daq_adc_a_mv(m.adc[c], vref, com) : NAN;
+                            }, xs, ys);
+                    char nombre[8];
+                    snprintf(nombre, sizeof nombre, "CH%u", c);
+                    ImPlot::PlotLine(nombre, xs.data(), ys.data(), (int)xs.size(),
+                                     ImPlotSpec(ImPlotProp_LineColor, kColorCanal[c],
+                                                ImPlotProp_LineWeight, 1.5f));
+                }
+                dibujar_cursores(v);
+                ImPlot::EndPlot();
+            }
+            break;
+#endif
         }
     }
     ImPlot::EndSubplots();
@@ -1558,6 +1742,9 @@ static void ultima_trama(Visor &v)
         ImGui::SameLine();
         ImGui::TextDisabled("eco %u, posición %ld, status %s", t.rx[DAQ_PIC_SEQ],
                             (long)t.posicion, texto_status(t.status).c_str());
+#ifdef DAQ_FASE2
+        ImGui::TextDisabled("     ADC %d %d %d %d", t.adc[0], t.adc[1], t.adc[2], t.adc[3]);
+#endif
     }
 }
 
@@ -1744,8 +1931,13 @@ static void uso(const char *programa)
             "Uso: %s [-n tramas | -tf s] [-periodo us] [-reloj Hz] [-lazo | -simulado]\n"
             "       [-cerrado] [-kp V] [-ki V] [-kd V] [-salida]\n"
             "       [-registro archivo.csv] [-comparar archivo.mat] [-iniciar] [-salir]\n"
-            "       [-captura archivo.ppm]\n",
-            programa);
+            "       [-captura archivo.ppm]%s\n",
+            programa,
+#ifdef DAQ_FASE2
+            " [-vref mV] [-com mV]");
+#else
+            "");
+#endif
 }
 
 int main(int argc, char **argv)
@@ -1796,6 +1988,12 @@ int main(int argc, char **argv)
             salir = true;
         } else if (!strcmp(argv[i], "-captura") && i + 1 < argc) {
             captura = argv[++i];
+#ifdef DAQ_FASE2
+        } else if (!strcmp(argv[i], "-vref") && i + 1 < argc) {
+            v->vref_mv = atof(argv[++i]);
+        } else if (!strcmp(argv[i], "-com") && i + 1 < argc) {
+            v->com_mv = atof(argv[++i]);
+#endif
         } else {
             uso(argv[0]);
             return 2;
@@ -1812,7 +2010,12 @@ int main(int argc, char **argv)
     glfwGetMonitorWorkarea(monitor, &mx, &my, &mw, &mh);
     const int ancho = mw > 0 ? mw * 9 / 10 : 1600;
     const int alto = mh > 0 ? mh * 9 / 10 : 950;
+#ifdef DAQ_FASE2
+    GLFWwindow *ventana = glfwCreateWindow(ancho, alto, "Visor del enlace DAQ-SPI — fase 2 (ADS8343)",
+                                           NULL, NULL);
+#else
     GLFWwindow *ventana = glfwCreateWindow(ancho, alto, "Visor del enlace DAQ-SPI", NULL, NULL);
+#endif
     if (ventana == NULL) return 1;
     glfwMakeContextCurrent(ventana);
     glfwSwapInterval(1);
@@ -1928,6 +2131,21 @@ int main(int argc, char **argv)
                errores, c.err_usb, c.err_eco, c.err_inicio, c.err_crc, c.err_seq, c.pic_crc,
                c.pic_inicio, c.pic_longitud, c.pic_vigilancia, prueba_reinicios(&c));
         printf("Atrasos: %lu\n", v->inst.atrasos);
+#ifdef DAQ_FASE2
+        const EstadoPrueba &e = v->inst.e;
+        if (e.adc_n > 0) {
+            printf("ADS8343 (%lu lecturas, VREF %.0f mV, COM %.0f mV), mín / media / máx en mV:\n",
+                   e.adc_n, v->vref_mv, v->com_mv);
+            for (unsigned k = 0; k < DAQ_ADC_CANALES; k++) {
+                printf("  CH%u %6.0f %6.0f %6.0f\n", k,
+                       daq_adc_a_mv(e.adc_min[k], v->vref_mv, v->com_mv),
+                       daq_adc_a_mv((int16_t)(e.adc_suma[k] / (double)e.adc_n), v->vref_mv, v->com_mv),
+                       daq_adc_a_mv(e.adc_max[k], v->vref_mv, v->com_mv));
+            }
+        } else {
+            printf("ADS8343: sin lecturas válidas\n");
+        }
+#endif
         if (c.tramas > 0) {
             printf("Duración de SPI_ReadWrite: mín %.0f us, media %.0f us, máx %.0f us\n",
                    v->inst.e.t_min, v->inst.e.t_suma / c.tramas, v->inst.e.t_max);

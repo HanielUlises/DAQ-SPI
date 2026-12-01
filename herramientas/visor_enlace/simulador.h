@@ -11,10 +11,16 @@
  * voltaje del DAC con ganancia kGanancia y constante de tiempo kTau. Se
  * pueden invertir bits al azar en ambas direcciones para ejercitar la
  * detección de errores.
+ *
+ * Fase 2 (DAQ_FASE2): el ADS8343 simulado mide en CH0 una senoidal de
+ * 0.5 Hz entre 0.65 y 2.65 V, en CH1 VOUTA (como si estuviera unida a la
+ * salida del DAC, paso 5 de PRUEBAS.md), en CH2 GND y en CH3 3.3 V, con
+ * algunas cuentas de ruido. COM = VREF = 1.65 V.
  */
 #ifndef SIMULADOR_H
 #define SIMULADOR_H
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include "../../protocolo/daq_protocolo.h"
@@ -103,6 +109,17 @@ private:
     double velocidad_ = 0.0;
     uint64_t azar_ = 0x9E3779B97F4A7C15ull;
 
+#ifdef DAQ_FASE2
+    /* Código del ADS8343 para mv contra GND, con COM = VREF = 1650 mV */
+    int16_t codigo_adc(double mv)
+    {
+        double c = (mv - 1650.0) / 1650.0 * 32768.0 + 6.0 * (uniforme() - 0.5);
+        if (c > 32767.0) c = 32767.0;
+        if (c < -32768.0) c = -32768.0;
+        return (int16_t)std::lround(c);
+    }
+#endif
+
     void construir_respuesta()
     {
         const uint32_t pos = (uint32_t)(int32_t)posicion_;
@@ -113,6 +130,20 @@ private:
         tx_[DAQ_PIC_ENC0 + 2] = (uint8_t)(pos >> 16);
         tx_[DAQ_PIC_ENC0 + 3] = (uint8_t)(pos >> 24);
         tx_[DAQ_PIC_STATUS]   = status_;
+#ifdef DAQ_FASE2
+        /* VOUTA = 3.3 V código / 65536 (VREFH en VTG) */
+        const double mv[DAQ_ADC_CANALES] = {
+            1650.0 + 1000.0 * std::sin(2.0 * 3.141592653589793 * 0.5 * t_anterior_ * 1e-6),
+            3300.0 * dac_ / 65536.0,
+            0.0,
+            3300.0,
+        };
+        for (unsigned c = 0; c < DAQ_ADC_CANALES; c++) {
+            const uint16_t codigo = (uint16_t)codigo_adc(mv[c]);
+            tx_[DAQ_PIC_ADC0 + 2u * c]      = (uint8_t)codigo;
+            tx_[DAQ_PIC_ADC0 + 2u * c + 1u] = (uint8_t)(codigo >> 8);
+        }
+#endif
         tx_[DAQ_PIC_CRC]      = daq_crc8(tx_, DAQ_TRAMA_LEN - 1u);
         status_ = 0u;
     }
@@ -122,7 +153,7 @@ private:
         double dt = (t_us - t_anterior_) * 1e-6;
         t_anterior_ = t_us;
         if (dt <= 0.0 || dt > 0.1) return;
-        /* Supone el motor sin impulso en reposo (VOUTA = 0 V); no modela la
+        /* Supone el motor sin impulso en reposo (VOUTA = 1.65 V); no modela la
          * etapa analógica que haya entre el DAC y el motor */
         const double v = salida_ ? dac_ / DAQ_DAC_ESCALA - DAQ_V_MAX : 0.0;
         const double a = dt / kTau < 1.0 ? dt / kTau : 1.0;

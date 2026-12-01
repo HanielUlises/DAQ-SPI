@@ -66,7 +66,11 @@ Adquisicion::~Adquisicion()
 std::string comando_equivalente(const Configuracion &conf)
 {
     char buf[160];
+#ifdef DAQ_FASE2
+    std::string s = "visor_enlace_fase2";
+#else
     std::string s = "visor_enlace";
+#endif
     if (conf.tramas > 0) {
         snprintf(buf, sizeof buf, " -n %lu", conf.tramas);
         s += buf;
@@ -238,6 +242,10 @@ void Adquisicion::ciclo()
     /* Posición: la última válida y el origen, en cuentas del QEI */
     int32_t crudo = 0, origen = 0;
     bool hay_origen = false;
+#ifdef DAQ_FASE2
+    int16_t adc[DAQ_ADC_CANALES] = {0, 0, 0, 0};
+    bool adc_valido = false;
+#endif
     bool reset_pendiente = false;
     unsigned long k_reset = 0;
 
@@ -334,7 +342,18 @@ void Adquisicion::ciclo()
                 hay_origen = true;
                 origen = crudo;
             }
+#ifdef DAQ_FASE2
+            /* La primera respuesta trae lo de antes de la prueba */
+            if (t.k > 0) {
+                memcpy(adc, t.adc, sizeof adc);
+                adc_valido = true;
+            }
+#endif
         }
+#ifdef DAQ_FASE2
+        memcpy(p.adc, adc, sizeof adc);
+        p.adc_valido = adc_valido;
+#endif
 
         const size_t w = escritura_.load(std::memory_order_relaxed);
         if (w - lectura_.load(std::memory_order_acquire) < kCapacidad) {

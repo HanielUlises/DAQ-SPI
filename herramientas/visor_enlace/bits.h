@@ -21,6 +21,10 @@
  * posición, como en reporte.py. En movimiento, a cambio, una inversión de los
  * bits 0 o 1 de la posición puede pasar inadvertida.
  *
+ * Fase 2 (DAQ_FASE2): los canales del ADS8343 no se pueden predecir, así
+ * que la esperada lleva los recibidos. Un bit erróneo en esos bytes no se
+ * localiza: aparece como diferencia en el CRC.
+ *
  * Una trama llega con orden creciente de k. Si se salta alguna (el anillo de
  * la adquisición descartó tramas), se reinicia el contexto y esa trama no se
  * analiza. El costo por trama es constante.
@@ -192,8 +196,13 @@ private:
         if (num_pos_ < 2) num_pos_++;
     }
 
-    static void respuesta(uint8_t *r, uint8_t seq, int32_t pos, uint8_t status)
+    static void respuesta(uint8_t *r, uint8_t seq, int32_t pos, uint8_t status, const uint8_t *rx)
     {
+#ifdef DAQ_FASE2
+        memcpy(&r[DAQ_PIC_ADC0], &rx[DAQ_PIC_ADC0], 2u * DAQ_ADC_CANALES);
+#else
+        (void)rx;
+#endif
         const uint32_t p = (uint32_t)pos;
         r[DAQ_PIC_INICIO]   = DAQ_INICIO_PIC;
         r[DAQ_PIC_SEQ]      = seq;
@@ -252,7 +261,7 @@ private:
         for (int s = 0; s < num_seqs; s++) {
             for (int p = 0; p < num_posiciones; p++) {
                 for (unsigned e = 0; e < 9u; e++) {
-                    respuesta(candidata, seqs[s], posiciones[p], estados[e]);
+                    respuesta(candidata, seqs[s], posiciones[p], estados[e], t.rx);
                     const unsigned d = distancia(candidata, t.rx);
                     if (d < mejor) {
                         mejor = d;

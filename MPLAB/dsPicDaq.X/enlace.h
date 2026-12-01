@@ -16,4 +16,10 @@ void enlace_inicializar(void);
 /* Devuelve true si hay un valor nuevo para el DAC y lo copia en *valor. */
 bool enlace_dac_pendiente(uint16_t *valor);
 
+#ifdef DAQ_FASE2
+/* Guarda el último código del canal 0..3 del ADS8343; viaja en la siguiente
+ * respuesta que se construya. */
+void enlace_adc_actualizar(uint8_t canal, int16_t codigo);
+#endif
+
 #endif /* ENLACE_H */

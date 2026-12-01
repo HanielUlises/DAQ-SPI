@@ -15,7 +15,7 @@
  * transferencia anterior: el retardo total del lazo es de dos periodos.
  *
  * El bloque abre y cierra el FT2232H; no requiere initializePic. Al terminar
- * la simulación envía una trama con la salida deshabilitada (reposo, -2.5 V).
+ * la simulación envía una trama con la salida deshabilitada (reposo, 0 V).
  *
  * Compilación: compilar.m
  */

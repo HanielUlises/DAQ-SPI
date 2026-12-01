@@ -31,6 +31,9 @@ struct esclavo {
     int32_t posicion;
     uint16_t dac;
     int en_falla;
+#ifdef DAQ_FASE2
+    int16_t adc[DAQ_ADC_CANALES];
+#endif
 };
 
 static void esclavo_construir_respuesta(struct esclavo *e)
@@ -44,6 +47,15 @@ static void esclavo_construir_respuesta(struct esclavo *e)
     e->tx[DAQ_PIC_ENC0 + 2] = (uint8_t)(pos >> 16);
     e->tx[DAQ_PIC_ENC0 + 3] = (uint8_t)(pos >> 24);
     e->tx[DAQ_PIC_STATUS]   = e->status_pendiente;
+#ifdef DAQ_FASE2
+    {
+        unsigned c;
+        for (c = 0; c < DAQ_ADC_CANALES; c++) {
+            e->tx[DAQ_PIC_ADC0 + 2u * c]      = (uint8_t)(uint16_t)e->adc[c];
+            e->tx[DAQ_PIC_ADC0 + 2u * c + 1u] = (uint8_t)((uint16_t)e->adc[c] >> 8);
+        }
+    }
+#endif
     e->tx[DAQ_PIC_CRC]      = daq_crc8(e->tx, DAQ_TRAMA_LEN - 1u);
     e->status_pendiente = 0u;
 }
@@ -226,8 +238,52 @@ static void prueba_trama_pc(void)
     VERIFICA(t[DAQ_PC_DAC_L] == 0x5Au);
     VERIFICA(t[DAQ_PC_FLAGS] == 0x03u);
     VERIFICA(t[5] == 0u && t[6] == 0u);
-    VERIFICA(t[DAQ_PC_CRC] == daq_crc8(t, 7u));
+    VERIFICA(t[DAQ_PC_CRC] == daq_crc8(t, DAQ_TRAMA_LEN - 1u));
+#ifdef DAQ_FASE2
+    {
+        unsigned i;
+        for (i = DAQ_PC_FLAGS + 1u; i < DAQ_PC_CRC; i++) {
+            VERIFICA(t[i] == 0u);
+        }
+    }
+#endif
 }
+
+#ifdef DAQ_FASE2
+/* Fase 2: los cuatro códigos del ADS8343 viajan en la respuesta y la PC los
+ * recupera con su signo; la conversión a mV cubre de 0 a 3.3 V. */
+static void prueba_adc(void)
+{
+    struct esclavo e;
+    uint8_t seq, status;
+    int32_t posicion;
+    int16_t adc[DAQ_ADC_CANALES];
+    const int16_t esperado[DAQ_ADC_CANALES] = { -32768, -1, 0, 32767 };
+    unsigned c;
+
+    memset(&e, 0, sizeof e);
+    e.seq_eco = 9u;
+    e.posicion = -5;
+    for (c = 0; c < DAQ_ADC_CANALES; c++) {
+        e.adc[c] = esperado[c];
+    }
+    esclavo_construir_respuesta(&e);
+    VERIFICA(DAQ_TRAMA_LEN == 16u && DAQ_PIC_ADC0 + 2u * DAQ_ADC_CANALES == DAQ_PIC_CRC);
+    VERIFICA(daq_leer_trama_pic(e.tx, &seq, &posicion, &status) == 0);
+    VERIFICA(seq == 9u && posicion == -5 && status == 0u);
+    daq_leer_adc(e.tx, adc);
+    for (c = 0; c < DAQ_ADC_CANALES; c++) {
+        VERIFICA(adc[c] == esperado[c]);
+    }
+    VERIFICA(daq_adc_a_mv(-32768, 1650.0, 1650.0) == 0.0);
+    VERIFICA(daq_adc_a_mv(0, 1650.0, 1650.0) == 1650.0);
+    VERIFICA(daq_adc_a_mv(32767, 1650.0, 1650.0) > 3299.9);
+
+    /* Un bit cambiado en un canal invalida el CRC */
+    e.tx[DAQ_PIC_ADC0 + 3u] ^= 0x10u;
+    VERIFICA(daq_leer_trama_pic(e.tx, &seq, &posicion, &status) == -2);
+}
+#endif
 
 static void prueba_voltaje(void)
 {
@@ -235,8 +291,8 @@ static void prueba_voltaje(void)
 
     /* valor = 13107 (V + 2.5), toda la escala del DAC */
     VERIFICA(DAQ_DAC_CERO == 32767u);
-    VERIFICA(DAQ_DAC_REPOSO == 0u);
-    VERIFICA(daq_voltaje_a_dac(-DAQ_V_MAX) == DAQ_DAC_REPOSO);
+    VERIFICA(DAQ_DAC_REPOSO == DAQ_DAC_CERO);
+    VERIFICA(daq_voltaje_a_dac(0.0) == DAQ_DAC_REPOSO);
     VERIFICA(daq_voltaje_a_dac(-2.5) == 0u);
     VERIFICA(daq_voltaje_a_dac(-2.0) == 6553u);     /* 0.33 V */
     VERIFICA(daq_voltaje_a_dac(0.0) == DAQ_DAC_CERO); /* 1.65 V */
@@ -561,6 +617,10 @@ int main(void)
     prueba_vigilancia();
     prueba_reinicio();
     prueba_canal();
+#ifdef DAQ_FASE2
+    prueba_adc();
+    printf("(trama de la fase 2: %u bytes)\n", (unsigned)DAQ_TRAMA_LEN);
+#endif
 
     if (fallas == 0) {
         printf("OK: todas las pruebas pasaron\n");

@@ -39,6 +39,10 @@ struct Paso {
     Trama t;
     float r;                            /* referencia en cuentas; NAN sin lazo cerrado activo */
     int32_t y;                          /* posición relativa al origen, última válida */
+#ifdef DAQ_FASE2
+    int16_t adc[DAQ_ADC_CANALES];       /* códigos del ADS8343, últimos válidos */
+    bool adc_valido;                    /* ya llegó al menos una respuesta válida */
+#endif
 };
 
 /* Estado que el hilo publica para la interfaz */

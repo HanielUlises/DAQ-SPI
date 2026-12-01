@@ -118,6 +118,13 @@
 % =========================================================================
 % Planta
 % =========================================================================
+\node[tbd, minimum height=2.8cm, minimum width=3.9cm] (adc) at (28.6,6.8) {};
+\node[align=center, font=\footnotesize] at ($(adc.center)+(0.2,0)$)
+  {\textbf{ADS8343}\\(en pruebas)\\16 bits · 4 canales\\{\scriptsize SSOP-16 en PA0017C}\\{\scriptsize VREF = COM = 1.65\,V}};
+\node[font=\scriptsize, anchor=south, align=center] (ain) at ($(adc.north)+(0,0.7)$)
+  {entradas analógicas\\0 a 3.3\,V};
+\draw[sig] (ain.south) -- node[labr] {CH0–CH3} (adc.north);
+
 \node[pl, minimum height=2.6cm, minimum width=3.9cm] (dac) at (28.6,2.2)
   {\textbf{DAC8554}\\16 bits · 4 canales\\{\scriptsize TSSOP-16 en PA0017C}};
 \foreach \dy/\p in {0.8/10, 0/11, -0.8/9}
@@ -131,7 +138,7 @@
 \draw[thick, dashed] (mot.south) -- node[labr] {eje} (enc.north);
 
 \begin{scope}[on background layer]
-  \node[grp, draw=plline, fill=white, fit=(dac)(amp)(mot)(enc)] (gpl) {};
+  \node[grp, draw=plline, fill=white, fit=(ain)(adc)(dac)(amp)(mot)(enc)] (gpl) {};
 \end{scope}
 \node[gtitle, anchor=south] at (gpl.north) {Planta};
 
@@ -139,6 +146,22 @@
 \draw[sig] ($(spi2.east)+(0,0.8)$)  -- node[lab] {SCK2} ($(dac.west)+(0,0.8)$);
 \draw[sig] ($(spi2.east)+(0,0)$)    -- node[lab] {SDO2} ($(dac.west)+(0,0)$);
 \draw[sig] ($(spi2.east)+(0,-0.8)$) -- node[lab] {SYNC} ($(dac.west)+(0,-0.8)$);
+
+% Bus SPI dsPIC <-> ADC: comparte SCK2 y SDO2 con el DAC, CS propio.
+% Cada señal sale por arriba de SPI2 y entra por la izquierda del ADC; la de
+% más a la izquierda va a la terminal más alta para que no se crucen.
+\foreach \dx/\p in {-0.8/RB0, -0.27/RB2, 0.27/RB1, 0.8/RB10}
+  \node[pin, anchor=north] at ($(spi2.north)+(\dx,0)$) {\p};
+\foreach \dy/\p in {0.9/16, 0.3/14, -0.3/12, -0.9/15}
+  \node[pin, anchor=west] at ($(adc.west)+(0,\dy)$) {\p};
+\draw[sig, dashed] ($(spi2.north)+(-0.8,0)$) |- node[lab, pos=0.75] {SCK2}
+  ($(adc.west)+(0,0.9)$);
+\draw[sig, dashed] ($(spi2.north)+(-0.27,0)$) |- node[lab, pos=0.75] {SDO2}
+  ($(adc.west)+(0,0.3)$);
+\draw[sig, dashed] ($(adc.west)+(0,-0.3)$) -| node[lab, pos=0.25] {SDI2}
+  ($(spi2.north)+(0.27,0)$);
+\draw[sig, dashed] ($(spi2.north)+(0.8,0)$) |- node[lab, pos=0.75] {CS}
+  ($(adc.west)+(0,-0.9)$);
 
 % Encoder -> QEI (B por dentro, A por fuera para no cruzarse)
 \coordinate (encB) at ($(enc.west)+(0,0.2)$);

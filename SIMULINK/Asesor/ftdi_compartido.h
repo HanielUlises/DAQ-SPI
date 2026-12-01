@@ -22,7 +22,7 @@ struct HandleFTDI {
 
     // --- DAQ-SPI: lo que viaja en cada trama ---
     uint16_t valorDac;      // código del DAC que envía escribirPic
-    bool salida;            // false: el dsPIC deja el DAC en reposo (-2.5 V)
+    bool salida;            // false: el dsPIC deja el DAC en reposo (0 V)
     uint8_t secuencia;      // número de la última trama enviada
     int32_t posicion;       // última posición del encoder recibida
     bool hayPosicion;       // ya llegó al menos una posición válida

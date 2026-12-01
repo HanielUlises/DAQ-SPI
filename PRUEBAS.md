@@ -19,7 +19,7 @@ orden: cada uno supone que el anterior terminó sin errores.
 - Recomendado: analizador lógico con cinco canales y osciloscopio.
 
 **Seguridad.** En los pasos 1 y 2 la salida analógica permanece en reposo
-(−2.5 V, 0 V en `VOUTA`). El paso 3 genera una rampa de ±1 V y el paso 4 una senoidal de 0.5 V, por lo que
+(0 V, 1.65 V en `VOUTA`). El paso 3 genera una rampa de ±1 V y el paso 4 una senoidal de 0.5 V, por lo que
 el motor se mueve. En cualquier paso, si la PC deja de enviar tramas durante
 50 ms, el dsPIC lleva el DAC al reposo.
 
@@ -116,10 +116,10 @@ Durante unos 10 s se envía una rampa triangular de ±1 V con periodo de 2000
 tramas. En el osciloscopio, sobre `VOUTA` (terminal 1 del DAC8554), debe
 observarse una señal triangular simétrica entre 0.99 y 2.31 V, alrededor de
 1.65 V, el nivel que corresponde a 0 V. Al terminar, la salida regresa al
-reposo: 0 V en `VOUTA`.
+reposo: 1.65 V en `VOUTA`.
 
 Con multímetro, `-voltaje V` mantiene la salida fija mientras corre la prueba
-(al terminar, o tras 50 ms sin tramas, regresa al reposo, 0 V en `VOUTA`). `VOUTA` debe ser
+(al terminar, o tras 50 ms sin tramas, regresa al reposo, 1.65 V en `VOUTA`). `VOUTA` debe ser
 `0.66 · (V + 2.5)`:
 
 ```
@@ -176,6 +176,160 @@ pasos atrasados.
 
 Antes de pasar a Windows, los bloques pueden probarse en Linux con
 `make -C herramientas/arnes_simulink correr`.
+
+## 5. Fase 2: enlace con el ADS8343
+
+La fase 2 agrega al enlace las cuatro entradas analógicas del ADS8343. Es
+una versión **aparte**, para probar; la fase 1 queda igual:
+
+| | Fase 1 (sin cambios) | Fase 2 (prueba) |
+|---|---|---|
+| Firmware | `MPLAB/dsPicDaq.hex` | `MPLAB/dsPicDaqFase2.hex` |
+| Compilar firmware | `MPLAB/dsPicDaq.X/compilar.sh` | `MPLAB/dsPicDaq.X/compilar.sh fase2` |
+| Programa de prueba | `prueba_enlace` | `prueba_enlace_fase2` |
+| Visor (ImGui) | `visor_enlace` (`make`) | `visor_enlace_fase2` (`make fase2`) |
+| Trama | 8 bytes | 16 bytes: la respuesta agrega CH0 a CH3 |
+| Simulink, reporte PDF | sí | todavía no |
+
+Las dos versiones no se entienden entre sí: los programas `*_fase2` sólo
+funcionan con `dsPicDaqFase2.hex` y los demás sólo con `dsPicDaq.hex`. Si se
+mezclan, el programa avisa que el dsPIC no respondió.
+
+La trama de la fase 2 es la de la fase 1 con ocho bytes más. La PC envía
+`A5 seq DAC_H DAC_L flags 0 … 0 CRC`. El dsPIC responde
+`5A seq posición(4) status CH0(2) CH1(2) CH2(2) CH3(2) CRC`, con cada canal
+como entero de 16 bits con signo, *little-endian*. En el dsPIC, el lazo
+principal convierte un canal por vuelta y atiende el DAC entre conversiones.
+
+### Conexiones
+
+Todo el montaje 1 (DAC8554, FT2232H, encoder) **más** el ADS8343, cableado
+igual que en la prueba aislada salvo `CS`:
+
+| ADS8343 (terminal) | Curiosity Nano | Nota |
+|---|---|---|
+| 16 DCLK | RB0 | el mismo SCK2 del DAC (terminal 10) |
+| 14 DIN | RB2 | el mismo SDO2 del DAC (terminal 11) |
+| 12 DOUT | RB1 | |
+| 15 `CS` | **RB7** | en la prueba aislada iba en RB10, que aquí es el `CS` del FT2232H |
+| 13 BUSY | sin conectar | (o en RB3; no se usa) |
+| 1, 7 y 9 | 3.3 V | 7 es `SHDN` |
+| 10 y 11 | GND | |
+| 6 COM y 8 VREF | nodo del divisor | ver `docs/conexiones.pdf` |
+| 2 a 5 (CH0 a CH3) | entradas, 0 a 3.3 V | las que no se usen, a GND |
+
+**Error frecuente:** dejar el `CS` del ADC en RB10. RB10 también lleva el
+`CS` del FT2232H (AD3), así que los dos `CS` quedarían unidos.
+
+Divisor de VREF y COM: dos resistencias iguales entre 3.3 V y GND, con el
+punto medio a las terminales 6 y 8. Con 56 kΩ hace falta el capacitor de
+1 µF del nodo a GND. Si no hay capacitor, usa dos resistencias iguales de
+1 kΩ a 4.7 kΩ: el ADC carga mucho menos el nodo.
+
+### Pasos
+
+1. Compilar y cargar el firmware (o usar el `.hex` ya generado):
+
+   ```
+   MPLAB/dsPicDaq.X/compilar.sh fase2
+   cp MPLAB/dsPicDaqFase2.hex /run/media/$USER/CURIOSITY/
+   ```
+
+2. Compilar el programa de prueba (genera `prueba_enlace` y
+   `prueba_enlace_fase2`):
+
+   ```
+   make -C herramientas/prueba_enlace
+   ```
+
+3. **El enlace sigue sano.** Con las entradas CH0 a CH3 en GND:
+
+   ```
+   herramientas/prueba_enlace/prueba_enlace_fase2 -n 20000 -periodo 1000
+   ```
+
+   Debe terminar con `Resultado: SIN ERRORES`, igual que en la fase 1. Cada
+   medio segundo imprime una línea como esta:
+
+   ```
+     ADC [mV]  CH0      3  CH1     -1  CH2      2  CH3      0   posición 0
+   ```
+
+   Con las entradas en GND, los cuatro canales deben marcar cerca de 0 mV.
+
+4. **El ADC mide.** Mide con el multímetro el nodo del divisor (por ejemplo
+   1648 mV) y pásalo al programa. Mueve CH0 de GND a 3.3 V mientras corre:
+
+   ```
+   herramientas/prueba_enlace/prueba_enlace_fase2 -n 30000 -periodo 1000 -vref 1648 -com 1648
+   ```
+
+   CH0 debe pasar de cerca de 0 mV a cerca de 3300 mV y los demás canales
+   no deben moverse. Al final se imprime el mínimo, la media y el máximo de
+   cada canal.
+
+5. **De la PC al DAC, del DAC al ADC y de regreso a la PC.** Une `VOUTA`
+   (terminal 1 del DAC8554) con CH1 (terminal 3 del ADS8343) y fija la
+   salida:
+
+   ```
+   herramientas/prueba_enlace/prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje 0
+   herramientas/prueba_enlace/prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje -2
+   herramientas/prueba_enlace/prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje 1
+   ```
+
+   CH1 debe marcar lo mismo que el multímetro en `VOUTA` (tabla del paso 3:
+   1650, 330 y 2310 mV). Con `-salida` (rampa de ±1 V), CH1 sube y baja
+   entre unos 990 y 2310 mV. **Desconecta el motor y la etapa de potencia
+   para este paso.**
+
+### Interpretación
+
+| Lectura | Causa probable |
+|---|---|
+| `el dsPIC no respondió por ninguna interfaz` | El dsPIC tiene `dsPicDaq.hex` y no `dsPicDaqFase2.hex` |
+| Errores de enlace | Los mismos casos que en la fase 1 (sección 2) |
+| Los cuatro canales fijos en el valor de COM (≈1650 mV), código exactamente 0 (aviso al final) | DOUT siempre en bajo: el ADC no convierte. `CS` no llega de RB7 a la 15, falta DIN (RB2 → 14) o DCLK (RB0 → 16), `SHDN` (7) no está en 3.3 V, o DOUT (12 → RB1) está en corto a GND |
+| Los cuatro canales fijos en ≈1650 mV, código exactamente −1 (aviso al final) | DOUT siempre en alto: desconectado de RB1 o en corto a 3.3 V |
+| Valores que saltan sin sentido | DOUT (12 → RB1) suelto; RB1 queda al aire |
+| Valores corridos unas decenas de mV | `-vref` y `-com` no son los medidos, o divisor de 56 kΩ sin capacitor |
+| El DAC deja de responder al activar el ADC | El `CS` del ADC quedó en RB10, o RB4 (`SYNC`) no llega al DAC |
+
+`-registro` funciona igual, pero `herramientas/reporte` todavía sólo genera
+reportes de la trama de 8 bytes.
+
+### Con el visor
+
+`visor_enlace_fase2` es el visor de siempre (modelo, Scope, contadores,
+tramas con error) más las entradas del ADS8343:
+
+- **Panel "Entradas analógicas (ADS8343)"** a la izquierda, siempre
+  visible. Muestra cada canal en mV con su barra de 0 a 3.3 V y su código, y
+  el mínimo, la media y el máximo desde el inicio. Ahí se escriben VREF y COM
+  (los mV medidos en el nodo), incluso con la prueba en curso. Las casillas
+  CH0 a CH3 eligen qué canales se grafican. Si el ADC no convierte o el dsPIC
+  tiene el firmware equivocado, el panel lo dice.
+- **Display "Entradas analógicas ADS8343 [mV]"** en el Scope, con escala
+  fija de 0 a 3.3 V (Escalar Y la ajusta a los datos) y el eje de tiempo
+  ligado a los demás.
+- **To Workspace** agrega `ch0` a `ch3` en mV al `.mat` o `.csv`.
+
+```
+make -C herramientas/visor_enlace fase2
+herramientas/visor_enlace/visor_enlace_fase2 -periodo 1000 -vref 1648 -com 1648
+herramientas/visor_enlace/visor_enlace_fase2 -simulado -periodo 1000    # sin hardware
+```
+
+Los pasos 3 a 5 se hacen igual desde el visor: Iniciar, mover la entrada o
+habilitar la salida y mirar el display. Para el paso 5 (VOUTA unida a CH1),
+con la fuente en rampa y la salida habilitada, CH1 debe seguir a `u`:
+`VOUTA = 0.66 (u + 2.5)`. En `-simulado`, CH0 es una senoidal de 0.5 Hz, CH1
+sigue a la salida del DAC, CH2 está en GND y CH3 en 3.3 V.
+
+En la fase 2 el mapa de bits no puede predecir los bytes del ADC; un bit
+erróneo en ellos aparece como diferencia en el byte del CRC.
+
+Para volver a la fase 1, cargar `MPLAB/dsPicDaq.hex` y usar `prueba_enlace`.
 
 ## Regresar al firmware anterior
 

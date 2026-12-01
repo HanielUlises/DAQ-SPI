@@ -15,26 +15,39 @@
 
 #include <stdint.h>
 
+/* Fase 2 (DAQ_FASE2 definido al compilar): la trama crece a 16 bytes y la
+ * respuesta del dsPIC agrega los cuatro canales del ADS8343. Sin DAQ_FASE2
+ * todo queda como en la fase 1 (8 bytes), que es lo que usan Simulink, el
+ * visor y el firmware dsPicDaq.hex. Ambos lados del enlace deben compilarse
+ * igual: dsPicDaqFase2.hex sólo habla con prueba_enlace_fase2. */
+#ifdef DAQ_FASE2
+#define DAQ_TRAMA_LEN           16u
+#else
 #define DAQ_TRAMA_LEN           8u
+#endif
 
 /* Encabezados */
 #define DAQ_INICIO_PC           0xA5u   /* PC -> dsPIC (MOSI) */
 #define DAQ_INICIO_PIC          0x5Au   /* dsPIC -> PC (MISO) */
 
-/* Trama PC -> dsPIC */
+/* Trama PC -> dsPIC. Los bytes entre FLAGS y CRC van en 0. */
 #define DAQ_PC_INICIO           0u
 #define DAQ_PC_SEQ              1u
 #define DAQ_PC_DAC_H            2u
 #define DAQ_PC_DAC_L            3u
 #define DAQ_PC_FLAGS            4u
-#define DAQ_PC_CRC              7u      /* bytes 5 y 6 reservados (0) */
+#define DAQ_PC_CRC              (DAQ_TRAMA_LEN - 1u)
 
 /* Trama dsPIC -> PC */
 #define DAQ_PIC_INICIO          0u
 #define DAQ_PIC_SEQ             1u      /* eco de la última trama válida */
 #define DAQ_PIC_ENC0            2u      /* int32 con signo, little-endian */
 #define DAQ_PIC_STATUS          6u
-#define DAQ_PIC_CRC             7u
+#ifdef DAQ_FASE2
+#define DAQ_PIC_ADC0            7u      /* 4 canales, int16 little-endian c/u */
+#define DAQ_ADC_CANALES         4u
+#endif
+#define DAQ_PIC_CRC             (DAQ_TRAMA_LEN - 1u)
 
 /* Byte flags (PC -> dsPIC) */
 #define DAQ_FLAG_SALIDA_HAB     0x01u   /* 0: el DAC va a DAQ_DAC_REPOSO */
@@ -75,15 +88,15 @@
  * 0 V.
  *
  * Reposo (arranque del dsPIC, inicio y fin de la simulación, salida
- * deshabilitada y vigilancia): DAQ_DAC_REPOSO, el código de -2.5 V, con el que
- * el multímetro marca 0 V en VOUTA. No es DAQ_DAC_CERO, el código de 0 V de la
- * escala, con el que VOUTA marca 1.65 V. */
+ * deshabilitada y vigilancia): DAQ_DAC_REPOSO, el código de 0 V de la escala
+ * (medio rango, 32767), con el que VOUTA marca 1.65 V. Se comprobó en el
+ * montaje que ése es el nivel de reposo de la etapa que sigue al DAC. */
 #define DAQ_VREF                2.5     /* VREFH - VREFL del DAC8554, V */
 #define DAQ_V_MAX               2.5
 #define DAQ_VOUT_MAX            2.5     /* VOUTA con DAQ_V_MAX, V */
 #define DAQ_DAC_ESCALA          (65535.0 * DAQ_VOUT_MAX / (2.0 * DAQ_V_MAX * DAQ_VREF))
 #define DAQ_DAC_CERO            ((uint16_t)(DAQ_DAC_ESCALA * DAQ_V_MAX))  /* 0 V */
-#define DAQ_DAC_REPOSO          0u      /* -2.5 V: VOUTA = 0 V */
+#define DAQ_DAC_REPOSO          DAQ_DAC_CERO    /* 0 V: VOUTA = 1.65 V */
 
 /* CRC-8, polinomio 0x07, valor inicial 0x00, sin reflexión (CRC-8/SMBUS).
  * Valor de verificación: daq_crc8("123456789", 9) = 0xF4.
@@ -139,7 +152,7 @@ static inline uint8_t daq_crc8(const uint8_t *datos, uint8_t n)
 static inline uint16_t daq_voltaje_a_dac(double v)
 {
     if (!(v == v)) {
-        v = -DAQ_V_MAX;
+        v = 0.0;
     }
     if (v > DAQ_V_MAX) {
         v = DAQ_V_MAX;
@@ -154,13 +167,16 @@ static inline uint16_t daq_voltaje_a_dac(double v)
 static inline void daq_armar_trama_pc(uint8_t trama[DAQ_TRAMA_LEN], uint8_t seq,
                                       uint16_t dac, uint8_t flags)
 {
+    uint8_t i;
+
     trama[DAQ_PC_INICIO] = DAQ_INICIO_PC;
     trama[DAQ_PC_SEQ]    = seq;
     trama[DAQ_PC_DAC_H]  = (uint8_t)(dac >> 8);
     trama[DAQ_PC_DAC_L]  = (uint8_t)dac;
     trama[DAQ_PC_FLAGS]  = flags;
-    trama[5]             = 0u;
-    trama[6]             = 0u;
+    for (i = DAQ_PC_FLAGS + 1u; i < DAQ_PC_CRC; i++) {
+        trama[i] = 0u;
+    }
     trama[DAQ_PC_CRC]    = daq_crc8(trama, DAQ_TRAMA_LEN - 1u);
 }
 
@@ -183,5 +199,34 @@ static inline int daq_leer_trama_pic(const uint8_t trama[DAQ_TRAMA_LEN], uint8_t
     *status = trama[DAQ_PIC_STATUS];
     return 0;
 }
+
+#ifdef DAQ_FASE2
+/* ADS8343 en modo de una sola terminal: cada canal se mide contra COM, en
+ * COM +/- VREF. El código es un entero de 16 bits en complemento a dos:
+ * -32768 = COM - VREF, 0 = COM y 32767 = COM + VREF. Con COM = VREF =
+ * 1.65 V el canal va de 0 a 3.3 V contra GND. Los valores reales se miden
+ * en el nodo del divisor y se pasan a prueba_enlace_fase2 con -vref y -com. */
+#define DAQ_ADC_VREF_MV         1650.0
+#define DAQ_ADC_COM_MV          1650.0
+
+/* Códigos de los cuatro canales de una respuesta ya validada con
+ * daq_leer_trama_pic. */
+static inline void daq_leer_adc(const uint8_t trama[DAQ_TRAMA_LEN],
+                                int16_t adc[DAQ_ADC_CANALES])
+{
+    uint8_t c;
+
+    for (c = 0u; c < DAQ_ADC_CANALES; c++) {
+        adc[c] = (int16_t)((uint16_t)trama[DAQ_PIC_ADC0 + 2u * c]
+                         | ((uint16_t)trama[DAQ_PIC_ADC0 + 2u * c + 1u] << 8));
+    }
+}
+
+/* Voltaje del canal contra GND, en mV. Sólo se usa en la PC. */
+static inline double daq_adc_a_mv(int16_t codigo, double vref_mv, double com_mv)
+{
+    return com_mv + (double)codigo * vref_mv / 32768.0;
+}
+#endif
 
 #endif /* DAQ_PROTOCOLO_H */

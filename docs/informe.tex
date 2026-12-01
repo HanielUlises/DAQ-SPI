@@ -1179,6 +1179,146 @@ consideran los puntos siguientes:
 \end{itemize}
 
 % ===========================================================================
+\section{Entrada analógica (en pruebas)}
+\label{sec:adc}
+
+Las entradas analógicas las dará un ADS8343 de Texas Instruments,
+convertidor de cuatro canales y 16 bits en encapsulado SSOP-16, montado en
+el mismo adaptador PA0017C que el DAC. Todavía no forma parte de
+\code{dsPicDaq}: se prueba con el proyecto \code{MPLAB/Melody Example
+ADCC\_Examples\_Original.X}, que lee los cuatro canales y los imprime por
+UART1 (RC10), visible en el puerto serie de la Curiosity Nano
+(\code{/dev/ttyACM0} en Linux) a 115\,200\,baud. Comparte SCK2 y SDO2 con el
+DAC, entrega el resultado por SDI2 y tiene su propio \code{CS}.
+
+\subsection{Conexiones}
+
+La tabla~\ref{tab:adc} indica las terminales del adaptador. Sólo GND
+(terminales 10 y 11) va a tierra; VREF y COM van al nodo de 1.65\,V del
+divisor de la sección~\ref{sec:adc-ref}, no a GND.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}cll|cll@{}}
+\toprule
+Term. & Nombre & Conexión & Term. & Nombre & Conexión \\
+\midrule
+1 & +VCC & VTG (3.3\,V) & 16 & DCLK & RB0 (SCK2) \\
+2 & CH0 & entrada, 0 a 3.3\,V & 15 & \code{CS} & RB10 \\
+3 & CH1 & entrada, 0 a 3.3\,V & 14 & DIN & RB2 (SDO2) \\
+4 & CH2 & entrada, 0 a 3.3\,V & 13 & BUSY & RB3 \\
+5 & CH3 & entrada, 0 a 3.3\,V & 12 & DOUT & RB1 (SDI2) \\
+6 & COM & divisor, 1.65\,V & 11 & GND & GND \\
+7 & \code{SHDN} & VTG (3.3\,V) & 10 & GND & GND \\
+8 & VREF & divisor, 1.65\,V & 9 & +VCC & VTG (3.3\,V) \\
+\bottomrule
+\end{tabular}
+\caption{Terminales del ADS8343 y conexión en la prueba. RB10 es SS1 en
+\code{dsPicDaq}, por lo que \code{CS} pasará a otra terminal al integrar el
+ADC. Fuente de la distribución: hoja de datos SBAS183C de Texas
+Instruments.}
+\label{tab:adc}
+\end{table}
+
+\code{SHDN} es activa en bajo: si queda al aire o en GND, el convertidor
+permanece apagado. Las entradas que no se usen no deben quedar al aire;
+basta conectarlas a GND.
+
+\subsection{Referencia y COM}
+\label{sec:adc-ref}
+
+En modo de una sola terminal cada canal se mide contra COM, en el intervalo
+$\text{COM} \pm V_{\text{REF}}$. La hoja de datos limita $V_{\text{REF}}$ a
+$V_{CC}/2$, así que con $V_{CC} = 3.3$\,V y $\text{COM} = V_{\text{REF}} =
+1.65$\,V el canal cubre de 0 a 3.3\,V contra GND. Ambos voltajes se obtienen
+de VTG con un divisor de dos resistencias de 56\,k$\Omega$ y un capacitor de
+1\,$\mu$F a GND (figura~\ref{fig:adc-ref}):
+\begin{equation*}
+V_{\text{nodo}} = 3.3\,\text{V}\cdot\frac{56\,\text{k}\Omega}
+                  {56\,\text{k}\Omega + 56\,\text{k}\Omega} = 1.65\,\text{V},
+\qquad
+R_{\text{th}} = 56\,\text{k}\Omega \parallel 56\,\text{k}\Omega
+              = 28\,\text{k}\Omega.
+\end{equation*}
+
+\begin{figure}[H]
+\centering
+\begin{circuitikz}[scale=0.9, transform shape, font=\small]
+  \draw (0,4.5) node[left] {VTG (3.3\,V)} to[short, o-] (1.5,4.5)
+        to[R, l_=56\,k$\Omega$] (1.5,2.25)
+        to[R, l_=56\,k$\Omega$, *-] (1.5,0) node[ground] {};
+  \draw (1.5,2.25) to[short] (4,2.25)
+        to[C, l=1\,$\mu$F, *-] (4,0) node[ground] {};
+  \draw (4,2.25) to[short, -o] (6.5,2.25) node[right]
+        {terminales 8 (VREF) y 6 (COM), 1.65\,V};
+\end{circuitikz}
+\caption{Divisor de la referencia y de COM del ADS8343. Si el capacitor es
+electrolítico, su terminal positiva va al nodo.}
+\label{fig:adc-ref}
+\end{figure}
+
+El capacitor entrega la corriente que el ADC toma de VREF en cada
+conversión, que los 28\,k$\Omega$ del divisor no alcanzan a suministrar. La
+constante de tiempo es $28\,\text{k}\Omega \cdot 1\,\mu\text{F} \approx
+28$\,ms, de modo que el nodo se estabiliza unos 150\,ms después de
+alimentar la tarjeta. Basta para la prueba, que convierte cuatro canales
+cada 250\,ms; a la frecuencia de muestreo del lazo de control convendrá un
+seguidor con amplificador operacional o una referencia de voltaje dedicada.
+
+Con resistencias de 5\,\% el nodo puede quedar entre unos 1.57 y 1.73\,V.
+Después de armarlo se mide con el multímetro y el valor se escribe en
+\code{ADS8343\_VREF\_MV} y \code{ADS8343\_COM\_MV} de \code{main.c}, que
+convierten el código a milivolts:
+\begin{equation*}
+V_{\text{CH}} = \text{COM} + \frac{\text{código}}{32768}\,V_{\text{REF}},
+\end{equation*}
+con el código en complemento a dos: $-32768$ corresponde a 0\,V, 0 a
+1.65\,V y 32\,767 a 3.3\,V. Si el nodo queda por encima de 1.65\,V, la
+resistencia del lado de GND se sustituye por una un poco menor.
+
+\subsection{Diagnóstico de las terminales}
+
+Además de las lecturas, la prueba imprime en cada ciclo una línea
+\code{pines:} con el estado de DOUT y BUSY sin reloj, leídas una vez con la
+resistencia interna de pull-up y otra con la de pull-down. Con \code{CS} en
+alto el ADS8343 deja ambas en alta impedancia; con \code{CS} en bajo las
+maneja y, sin reloj, las mantiene en 0. La tabla~\ref{tab:adc-diag}
+resume la interpretación.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}ccX@{}}
+\toprule
+\code{CS} alto & \code{CS} bajo & Interpretación \\
+\midrule
+\code{Z Z} & \code{0 0} & Correcto: el chip está alimentado, recibe \code{CS}
+  y DOUT y BUSY llegan al dsPIC. \\
+\code{Z Z} & \code{Z Z} & El chip no responde: falta alimentación, \code{SHDN}
+  está en bajo, \code{CS} no llega a la terminal~15 o el chip está girado. \\
+\code{Z Z} & \code{0 Z} & DOUT correcto; BUSY (terminal~13) no llega a RB3. \\
+\code{0} o \code{1} & --- & La línea está en corto con GND o con 3.3\,V. \\
+\bottomrule
+\end{tabularx}
+\caption{Lectura de la línea \code{pines:} (\code{Z}: nadie maneja la línea).}
+\label{tab:adc-diag}
+\end{table}
+
+Si DOUT responde pero todos los canales dan exactamente \code{0x0000} y los
+bytes recibidos son \code{00}, el ADC no inicia conversiones: el byte de
+control no llega por DIN (terminal~14) o falta el reloj en DCLK
+(terminal~16). Una prueba rápida es conectar CH0 a GND y luego a 3.3\,V; la
+lectura debe acercarse a 0 y a 3300\,mV.
+
+\subsection{Estado al 27 de noviembre de 2026}
+
+Con la alimentación y \code{SHDN} conectadas, DOUT ya responde a \code{CS},
+pero BUSY sigue en alta impedancia y los cuatro canales dan \code{0x0000}.
+Falta verificar la continuidad de RB2 a la terminal~14, de RB0 a la~16 y de
+RB3 a la~13, y armar el divisor de la referencia.
+
+% ===========================================================================
 \section{Trabajo pendiente y recomendaciones}
 
 \begin{enumerate}
@@ -1200,6 +1340,9 @@ consideran los puntos siguientes:
   desconecte. No es necesario con la conexión actual.
 \item Realizar la prueba en contra con las tarjetas en puertos separados y
   el cable de GND, para documentar que la conexión USB deja de influir.
+\item Terminar la prueba del ADS8343 (sección~\ref{sec:adc}): conexiones de
+  DIN, DCLK y BUSY, divisor de la referencia y ajuste de
+  \code{ADS8343\_VREF\_MV} con el voltaje medido.
 \end{enumerate}
 
 % ===========================================================================

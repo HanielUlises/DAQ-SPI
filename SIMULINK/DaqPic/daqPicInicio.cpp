@@ -9,7 +9,7 @@
  *
  * Al iniciar pone en cero el encoder y verifica que el dsPIC responda con el
  * protocolo nuevo. Al terminar la simulación envía una trama con la salida
- * deshabilitada (reposo, -2.5 V) y escribe en la ventana de comandos los pasos, los
+ * deshabilitada (reposo, 0 V) y escribe en la ventana de comandos los pasos, los
  * errores y los atrasos. Sin un bloque daqPicEscribir en el modelo, la salida
  * permanece deshabilitada.
  *

@@ -91,6 +91,12 @@ struct EstadoPrueba {
     unsigned long histograma[kCubetas];
     double t_min, t_max, t_suma;
     uint8_t seq_anterior;
+#ifdef DAQ_FASE2
+    /* Códigos del ADS8343 de las respuestas válidas (sin la primera) */
+    unsigned long adc_n;
+    int16_t adc_min[DAQ_ADC_CANALES], adc_max[DAQ_ADC_CANALES];
+    double adc_suma[DAQ_ADC_CANALES];
+#endif
 };
 
 /* Una trama de la prueba: lo enviado, lo recibido y su clasificación */
@@ -103,12 +109,21 @@ struct Trama {
     Resultado resultado;
     int status;                 /* -1 si la respuesta no es válida o en lazo */
     int32_t posicion;           /* válida si status >= 0 */
+#ifdef DAQ_FASE2
+    int16_t adc[DAQ_ADC_CANALES];   /* válidos si status >= 0 */
+#endif
 };
 
 static inline void prueba_iniciar(EstadoPrueba *e)
 {
     memset(e, 0, sizeof *e);
     e->t_min = 1e30;
+#ifdef DAQ_FASE2
+    for (unsigned i = 0; i < DAQ_ADC_CANALES; i++) {
+        e->adc_min[i] = INT16_MAX;
+        e->adc_max[i] = INT16_MIN;
+    }
+#endif
 }
 
 static inline unsigned long prueba_reinicios(const Contadores *c)
@@ -171,6 +186,9 @@ static inline void prueba_procesar(EstadoPrueba *e, Trama *t, FT_STATUS st, DWOR
     c.tramas++;
     t->status = -1;
     t->posicion = 0;
+#ifdef DAQ_FASE2
+    memset(t->adc, 0, sizeof t->adc);
+#endif
 
     if (st != FT_OK || n != DAQ_TRAMA_LEN) {
         c.err_usb++;
@@ -207,6 +225,15 @@ static inline void prueba_procesar(EstadoPrueba *e, Trama *t, FT_STATUS st, DWOR
         if (status & DAQ_STATUS_ERR_LONGITUD) c.pic_longitud++;
         if (status & DAQ_STATUS_VIGILANCIA) c.pic_vigilancia++;
         c.pic_reinicio[(status & DAQ_STATUS_REINICIO) >> DAQ_STATUS_REINICIO_POS]++;
+#ifdef DAQ_FASE2
+        daq_leer_adc(t->rx, t->adc);
+        e->adc_n++;
+        for (unsigned i = 0; i < DAQ_ADC_CANALES; i++) {
+            if (t->adc[i] < e->adc_min[i]) e->adc_min[i] = t->adc[i];
+            if (t->adc[i] > e->adc_max[i]) e->adc_max[i] = t->adc[i];
+            e->adc_suma[i] += t->adc[i];
+        }
+#endif
     }
     e->seq_anterior = seq;
 }

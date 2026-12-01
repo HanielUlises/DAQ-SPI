@@ -47,6 +47,12 @@ static uint16_t tx_dma[DAQ_TRAMA_LEN];
 /* Estado compartido con el lazo principal */
 static volatile uint16_t dac_valor = DAQ_DAC_REPOSO;
 static volatile bool dac_nuevo = false;
+#ifdef DAQ_FASE2
+/* Último código de cada canal del ADS8343. El lazo principal escribe cada
+ * palabra de una sola vez, así que la interrupción nunca lee una a medias;
+ * los canales pueden venir de barridos consecutivos. */
+static volatile int16_t adc_codigo[DAQ_ADC_CANALES];
+#endif
 
 /* Estado privado de las interrupciones (misma prioridad, no se anidan) */
 static uint8_t seq_eco = 0u;
@@ -78,6 +84,13 @@ static void construir_respuesta(void)
     trama[DAQ_PIC_ENC0 + 2] = (uint8_t)(pos >> 16);
     trama[DAQ_PIC_ENC0 + 3] = (uint8_t)(pos >> 24);
     trama[DAQ_PIC_STATUS]   = status_pendiente;
+#ifdef DAQ_FASE2
+    for (i = 0u; i < DAQ_ADC_CANALES; i++) {
+        uint16_t c = (uint16_t)adc_codigo[i];
+        trama[DAQ_PIC_ADC0 + 2u * i]      = (uint8_t)c;
+        trama[DAQ_PIC_ADC0 + 2u * i + 1u] = (uint8_t)(c >> 8);
+    }
+#endif
     trama[DAQ_PIC_CRC]      = daq_crc8(trama, DAQ_TRAMA_LEN - 1u);
     status_pendiente = 0u;
 
@@ -265,6 +278,13 @@ void enlace_inicializar(void)
     _INT1IF = 0;
     _INT1IE = 1;
 }
+
+#ifdef DAQ_FASE2
+void enlace_adc_actualizar(uint8_t canal, int16_t codigo)
+{
+    adc_codigo[canal & 3u] = codigo;
+}
+#endif
 
 bool enlace_dac_pendiente(uint16_t *valor)
 {

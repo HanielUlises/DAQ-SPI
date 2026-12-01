@@ -29,8 +29,15 @@
  *
  * -reloj cambia la frecuencia de SCK (por omisión 1 MHz, la de daqPic).
  *
+ * Fase 2 (make prueba_enlace_fase2, -DDAQ_FASE2): la trama es de 16 bytes y
+ * la respuesta trae además los cuatro canales del ADS8343. Requiere en el
+ * dsPIC el firmware MPLAB/dsPicDaqFase2.hex. Cada medio segundo imprime los
+ * cuatro canales en mV y al final su mínimo, media y máximo. -vref y -com
+ * son los mV medidos en el nodo del divisor (1650 por omisión).
+ *
  * Uso: prueba_enlace [-n tramas] [-periodo us] [-reloj Hz] [-salida | -voltaje V]
  *                    [-lazo] [-registro archivo.csv]
+ *      prueba_enlace_fase2 [las mismas] [-vref mV] [-com mV]
  */
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +79,10 @@ int main(int argc, char **argv)
     double voltaje = 0.0;
     bool lazo = false;
     const char *ruta_registro = NULL;
+#ifdef DAQ_FASE2
+    double vref_mv = DAQ_ADC_VREF_MV;
+    double com_mv = DAQ_ADC_COM_MV;
+#endif
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-n") && i + 1 < argc) {
@@ -88,17 +99,28 @@ int main(int argc, char **argv)
             voltaje = atof(argv[++i]);
         } else if (!strcmp(argv[i], "-registro") && i + 1 < argc) {
             ruta_registro = argv[++i];
+#ifdef DAQ_FASE2
+        } else if (!strcmp(argv[i], "-vref") && i + 1 < argc) {
+            vref_mv = atof(argv[++i]);
+        } else if (!strcmp(argv[i], "-com") && i + 1 < argc) {
+            com_mv = atof(argv[++i]);
+#endif
 #ifndef _WIN32
         } else if (!strcmp(argv[i], "-lazo")) {
             lazo = true;
 #endif
         } else {
             fprintf(stderr, "Uso: %s [-n tramas] [-periodo us] [-reloj Hz] [-salida | -voltaje V]%s"
-                            " [-registro archivo.csv]\n", argv[0],
+                            " [-registro archivo.csv]%s\n", argv[0],
 #ifdef _WIN32
-                    "");
+                    "",
 #else
-                    " [-lazo]");
+                    " [-lazo]",
+#endif
+#ifdef DAQ_FASE2
+                    " [-vref mV] [-com mV]");
+#else
+                    "");
 #endif
             return 2;
         }
@@ -136,7 +158,16 @@ int main(int argc, char **argv)
     if (!lazo && !canal.responde) {
         printf("Aviso: el dsPIC no respondió por ninguna interfaz (%s); se prueba la %c.\n",
                canal.detalle, canal.interfaz);
+#ifdef DAQ_FASE2
+        printf("       Esta es la versión de la fase 2 (trama de %u bytes): el dsPIC debe tener\n"
+               "       MPLAB/dsPicDaqFase2.hex. Con dsPicDaq.hex usa prueba_enlace.\n",
+               (unsigned)DAQ_TRAMA_LEN);
+#endif
     }
+#ifdef DAQ_FASE2
+    printf("FASE 2: trama de %u bytes, ADS8343 con VREF = %.0f mV y COM = %.0f mV\n",
+           (unsigned)DAQ_TRAMA_LEN, vref_mv, com_mv);
+#endif
 
     char texto_salida[48];
     if (fijo) {
@@ -158,6 +189,9 @@ int main(int argc, char **argv)
 
     const double inicio = reloj_us();
     double siguiente = inicio;
+#ifdef DAQ_FASE2
+    double siguiente_adc = inicio;
+#endif
 
     for (unsigned long k = 0; k < total && !detener; k++) {
         Trama t;
@@ -181,6 +215,16 @@ int main(int argc, char **argv)
         prueba_procesar(&e, &t, st, n, lazo);
         registrar(registro, &t);
 
+#ifdef DAQ_FASE2
+        /* Lectura del ADC cada medio segundo */
+        if (!lazo && t.status >= 0 && t.k > 0 && t0 >= siguiente_adc) {
+            siguiente_adc = t0 + 500000.0;
+            printf("  ADC [mV]  CH0 %6.0f  CH1 %6.0f  CH2 %6.0f  CH3 %6.0f   posición %ld\n",
+                   daq_adc_a_mv(t.adc[0], vref_mv, com_mv), daq_adc_a_mv(t.adc[1], vref_mv, com_mv),
+                   daq_adc_a_mv(t.adc[2], vref_mv, com_mv), daq_adc_a_mv(t.adc[3], vref_mv, com_mv),
+                   (long)t.posicion);
+        }
+#endif
         if (t.resultado != RES_USB && (k + 1) % 10000u == 0) {
             if (lazo) {
                 printf("  %7lu tramas\n", k + 1);
@@ -232,6 +276,37 @@ int main(int argc, char **argv)
             }
         }
     }
+#ifdef DAQ_FASE2
+    if (!lazo) {
+        if (e.adc_n == 0) {
+            printf("ADS8343: no llegó ninguna respuesta válida\n");
+        } else {
+            printf("ADS8343 (%lu lecturas, VREF %.0f mV, COM %.0f mV)\n", e.adc_n, vref_mv, com_mv);
+            printf("            mín [mV]  media [mV]  máx [mV]   códigos mín / máx\n");
+            for (unsigned i = 0; i < DAQ_ADC_CANALES; i++) {
+                printf("  CH%u      %8.0f    %8.0f  %8.0f   %6d / %6d\n", i,
+                       daq_adc_a_mv(e.adc_min[i], vref_mv, com_mv),
+                       daq_adc_a_mv((int16_t)(e.adc_suma[i] / (double)e.adc_n), vref_mv, com_mv),
+                       daq_adc_a_mv(e.adc_max[i], vref_mv, com_mv),
+                       e.adc_min[i], e.adc_max[i]);
+            }
+            /* Sin conversiones DOUT queda fijo: en bajo todos los códigos
+             * son 0 (COM) y en alto, -1. */
+            bool todos_cero = true, todos_menos_uno = true;
+            for (unsigned i = 0; i < DAQ_ADC_CANALES; i++) {
+                if (e.adc_min[i] != 0 || e.adc_max[i] != 0) todos_cero = false;
+                if (e.adc_min[i] != -1 || e.adc_max[i] != -1) todos_menos_uno = false;
+            }
+            if (todos_cero) {
+                printf("  Aviso: todos los códigos son 0 (DOUT siempre en bajo). El ADC no convierte:\n"
+                       "  revisa CS (RB7 -> 15), DIN (RB2 -> 14), DCLK (RB0 -> 16), SHDN (7) a 3.3 V\n"
+                       "  y que DOUT (12 -> RB1) no esté en corto a GND.\n");
+            } else if (todos_menos_uno) {
+                printf("  Aviso: todos los códigos son -1 (DOUT siempre en alto): revisa DOUT (12 -> RB1).\n");
+            }
+        }
+    }
+#endif
     printf("\nResultado: %s\n", errores == 0 ? "SIN ERRORES" : "CON ERRORES");
     return errores == 0 ? 0 : 1;
 }

@@ -3,7 +3,9 @@
 # libftdi1-dev libglfw3-dev libgl-dev). Dear ImGui e ImPlot están en
 # terceros/ y se compilan aquí.
 #
-#   make            compila visor_enlace
+#   make            compila visor_enlace (fase 1, trama de 8 bytes)
+#   make fase2      compila visor_enlace_fase2: trama de 16 bytes con el
+#                   ADS8343, para el firmware MPLAB/dsPicDaqFase2.hex
 #   make prueba     compila y ejecuta las pruebas de bits.h y del modelo
 #                   (PID, exportación, lazo cerrado con el simulador; sin hardware)
 
@@ -48,6 +50,23 @@ obj/%.o: %.cpp | obj
 obj:
 	mkdir -p obj
 
+# Fase 2: los objetos que dependen de la trama se compilan aparte con
+# -DDAQ_FASE2; diagrama.o y los de terceros son los mismos.
+.PHONY: fase2
+fase2: visor_enlace_fase2
+
+visor_enlace_fase2: obj/fase2/visor_enlace.o obj/fase2/adquisicion.o obj/diagrama.o $(OBJ_TERCEROS)
+	$(CXX) -o $@ $^ $(FTDI_LIBS) $(GLFW_LIBS) -lpthread
+
+obj/fase2/visor_enlace.o: visor_enlace.cpp $(ENCABEZADOS) | obj/fase2
+	$(CXX) $(CXXFLAGS) -DDAQ_FASE2 $(INCLUDES) $(FTDI_CFLAGS) $(GLFW_CFLAGS) -c -o $@ $<
+
+obj/fase2/adquisicion.o: adquisicion.cpp $(ENCABEZADOS) | obj/fase2
+	$(CXX) $(CXXFLAGS) -DDAQ_FASE2 $(FTDI_CFLAGS) -c -o $@ $<
+
+obj/fase2:
+	mkdir -p obj/fase2
+
 prueba_bits: prueba_bits.cpp bits.h simulador.h ../comun/enlace_prueba.h
 	$(CXX) -std=c++11 -O2 -Wall -Wextra $(FTDI_CFLAGS) -o $@ prueba_bits.cpp $(FTDI_LIBS)
 
@@ -60,4 +79,4 @@ prueba: prueba_bits prueba_control
 	./prueba_control
 
 clean:
-	rm -rf obj visor_enlace prueba_bits prueba_control
+	rm -rf obj visor_enlace visor_enlace_fase2 prueba_bits prueba_control

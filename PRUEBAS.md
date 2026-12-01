@@ -186,10 +186,11 @@ una versión **aparte**, para probar; la fase 1 queda igual:
 |---|---|---|
 | Firmware | `MPLAB/dsPicDaq.hex` | `MPLAB/dsPicDaqFase2.hex` |
 | Compilar firmware | `MPLAB/dsPicDaq.X/compilar.sh` | `MPLAB/dsPicDaq.X/compilar.sh fase2` |
-| Programa de prueba | `prueba_enlace` | `prueba_enlace_fase2` |
+| Programa de prueba | `prueba_enlace` | `prueba_enlace_fase2` (en Windows, `prueba_enlace_fase2.exe`) |
 | Visor (ImGui) | `visor_enlace` (`make`) | `visor_enlace_fase2` (`make fase2`) |
 | Trama | 8 bytes | 16 bytes: la respuesta agrega CH0 a CH3 |
-| Simulink, reporte PDF | sí | todavía no |
+| Reporte PDF | `reporte.py` | `reporte.py` (reconoce la trama de 16 bytes) |
+| Simulink | `compilar`, carpeta `SIMULINK/DaqPic` | `compilar('fase2')`, carpeta `SIMULINK/DaqPic/fase2`, bloque `daqPicAdc` |
 
 Las dos versiones no se entienden entre sí: los programas `*_fase2` sólo
 funcionan con `dsPicDaqFase2.hex` y los demás sólo con `dsPicDaq.hex`. Si se
@@ -295,8 +296,18 @@ punto medio a las terminales 6 y 8. Con 56 kΩ hace falta el capacitor de
 | Valores corridos unas decenas de mV | `-vref` y `-com` no son los medidos, o divisor de 56 kΩ sin capacitor |
 | El DAC deja de responder al activar el ADC | El `CS` del ADC quedó en RB10, o RB4 (`SYNC`) no llega al DAC |
 
-`-registro` funciona igual, pero `herramientas/reporte` todavía sólo genera
-reportes de la trama de 8 bytes.
+### Reporte
+
+`-registro` funciona igual que en la fase 1 y `herramientas/reporte` reconoce
+la trama de 16 bytes: además de lo de siempre, agrega una sección con el
+mínimo, la media, el máximo y la desviación estándar de cada canal (en mV, con
+los `-vref` y `-com` del comando) y una gráfica de los cuatro canales en el
+tiempo. Si todos los códigos son 0 o −1 lo señala en las observaciones.
+
+```
+herramientas/prueba_enlace/prueba_enlace_fase2 -n 20000 -periodo 1000 -salida -vref 1648 -com 1648 -registro resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
+python3 herramientas/reporte/reporte.py resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
+```
 
 ### Con el visor
 
@@ -329,7 +340,43 @@ sigue a la salida del DAC, CH2 está en GND y CH3 en 3.3 V.
 En la fase 2 el mapa de bits no puede predecir los bytes del ADC; un bit
 erróneo en ellos aparece como diferencia en el byte del CRC.
 
-Para volver a la fase 1, cargar `MPLAB/dsPicDaq.hex` y usar `prueba_enlace`.
+### Con Simulink
+
+Los bloques de la sección 4 se compilan para la trama de 16 bytes en la
+subcarpeta `SIMULINK/DaqPic/fase2`, junto con `daqPicAdc`, que entrega los
+cuatro canales del ADS8343 en V (vector de 4 elementos). `daqPicAdc` toma la
+llave de `daqPicInicio` (o de `initializePic`) igual que `daqPicLeer`, y sus
+parámetros son VREF y COM en mV, los medidos en el nodo del divisor. Los
+canales tienen el mismo retardo que la posición: llegan con la transferencia
+del paso anterior. `daqPic`, el bloque único, no tiene versión de la fase 2.
+
+```
+>> cd SIMULINK/DaqPic
+>> compilar('fase2')      % genera los .mexw64 en SIMULINK/DaqPic/fase2
+>> crear_modelo_fase2     % pasa a la carpeta fase2, genera y abre DaqPicFase2Prueba.slx
+```
+
+Los bloques de las dos fases se llaman igual y cada uno sólo funciona con su
+firmware: el modelo de la fase 2 debe simularse con `SIMULINK/DaqPic/fase2`
+como carpeta actual (`crear_modelo_fase2` lo deja así) y con
+`dsPicDaqFase2.hex` en el dsPIC. Si se mezclan, `daqPicInicio` avisa que el
+dsPIC no respondió con el protocolo esperado, y `daqPicAdc` o `daqPicLeer`
+rechazan la llave de un `daqPicInicio` de la otra fase.
+
+`DaqPicFase2Prueba.slx` aplica una senoidal de 1 V y 0.5 Hz durante 10 s
+(**desconectar el motor y la etapa de potencia**). Con VOUTA unida a CH1, el
+Scope "ADS8343 [V]" debe mostrar CH1 sobre la curva "VOUTA esperado"
+(0.99 a 2.31 V); los canales en GND, en 0 V. `Errores` y `Atrasos` deben
+quedar en 0. Los canales quedan en la variable `adc` del workspace.
+
+Antes de pasar a Windows, los bloques de la fase 2 se prueban en Linux con
+`make -C herramientas/arnes_simulink correr-fase2` (con la tarjeta y
+`dsPicDaqFase2.hex`). Sin la tarjeta,
+`herramientas/arnes_simulink/arnes_fase2 -sin-tarjeta` verifica sólo
+`daqPicAdc`: puertos, llaves inválidas o de la fase 1 y la conversión a V.
+
+Para volver a la fase 1, cargar `MPLAB/dsPicDaq.hex` y usar `prueba_enlace`
+y los bloques de `SIMULINK/DaqPic`.
 
 ## Regresar al firmware anterior
 

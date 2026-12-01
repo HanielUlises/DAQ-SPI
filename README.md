@@ -382,3 +382,9 @@ antes del primer paso, y verifica puertos, periodos, llaves inválidas, el
 voltaje de cada paso, la ausencia de errores y de atrasos por la
 inicialización, y la liberación del estado (`make -C herramientas/arnes_simulink
 correr`).
+
+Para la fase 2 (ADS8343), `compilar('fase2')` genera los mismos bloques para
+la trama de 16 bytes en `SIMULINK/DaqPic/fase2`, más `daqPicAdc`, que entrega
+los cuatro canales en V; `crear_modelo_fase2.m` construye su modelo de prueba
+y `make -C herramientas/arnes_simulink correr-fase2` los prueba en Linux. El
+procedimiento está en [PRUEBAS.md](PRUEBAS.md#con-simulink).

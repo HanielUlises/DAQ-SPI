@@ -1,7 +1,8 @@
 /*
  * daqPicInicio: abre el FT2232H y ejecuta la transferencia de cada paso para
  * los bloques daqPicEscribir y daqPicLeer (ver daq_bloques.h). Requiere el
- * firmware dsPicDaq. Sustituye a initializePic; no debe combinarse con daqPic
+ * firmware dsPicDaq, o dsPicDaqFase2 si se compila para la fase 2, en la que
+ * además alimenta a daqPicAdc. Sustituye a initializePic; no debe combinarse con daqPic
  * ni con los bloques anteriores en el mismo modelo.
  *
  * Salida:     llave para daqPicEscribir y daqPicLeer.
@@ -88,6 +89,9 @@ static bool transferir(Estado *e, uint16_t dac, uint8_t flags, uint8_t *status)
         return false;
     }
     e->comun.posicion = (double)pos;
+#ifdef DAQ_FASE2
+    daq_leer_adc(rx, e->comun.adc);
+#endif
     return seq_eco == enviado_antes;
 }
 
@@ -201,7 +205,7 @@ static void mdlStart(SimStruct *S)
         static char mensaje[400];
         snprintf(mensaje, sizeof mensaje,
                  DAQ_NOMBRE ": el dsPIC no respondio por ninguna interfaz del FT2232H (%s). "
-                 "Verifique que tenga cargado el firmware dsPicDaq, las conexiones SPI "
+                 "Verifique que tenga cargado el firmware " DAQ_FIRMWARE ", las conexiones SPI "
                  "y el cable de GND entre las tarjetas.", canal.detalle);
         ssSetErrorStatus(S, mensaje);
         return;
@@ -219,7 +223,7 @@ static void mdlStart(SimStruct *S)
     (void)transferir(e, DAQ_DAC_REPOSO, DAQ_FLAG_RESET_ENC, &status);
     if (!transferir(e, DAQ_DAC_REPOSO, 0u, &status)) {
         ssSetErrorStatus(S, DAQ_NOMBRE ": el dsPIC no respondio con el protocolo esperado. "
-                            "Verifique que tenga cargado el firmware dsPicDaq y las "
+                            "Verifique que tenga cargado el firmware " DAQ_FIRMWARE " y las "
                             "conexiones SPI.");
         return;
     }

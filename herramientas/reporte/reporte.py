@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Genera el reporte en PDF de una prueba del enlace.
 
-Lee el CSV que escribe `prueba_enlace -registro`, calcula las estadísticas,
+Lee el CSV que escribe `prueba_enlace -registro` (o `prueba_enlace_fase2
+-registro`), calcula las estadísticas,
 dibuja las gráficas con gnuplot (terminal cairolatex, para que el texto use la
 tipografía del documento) y compila el reporte con LaTeX.
 
@@ -13,6 +14,12 @@ intermedios y el reporte `prueba.pdf` junto al CSV. Si existe
 `prueba_notas.tex`, se incluye como sección de observaciones, y si existe
 `prueba.png` (captura de visor_enlace), como figura.
 
+La fase se reconoce por la longitud de las tramas: con las de 16 bytes de la
+fase 2 el reporte agrega los cuatro canales del ADS8343 (tabla y gráfica en
+mV, con los -vref y -com del comando). En la fase 2 el mapa de bits no puede
+predecir los bytes del ADC: se toman de la respuesta recibida, así que un bit
+erróneo en ellos aparece como diferencia en el byte del CRC.
+
 Requiere gnuplot (con cairolatex) y latexmk con pdflatex.
 """
 import csv
@@ -23,8 +30,14 @@ import statistics
 import subprocess
 import sys
 
-TRAMA_LEN = 8
+TRAMA_LEN = 8           # se reemplaza por la longitud que traiga el registro
+TRAMAS_CONOCIDAS = (8, 16)
 INICIO_PIC = 0x5A
+PIC_STATUS = 6
+PIC_ADC0 = 7            # fase 2: CH0..CH3, int16 little-endian
+ADC_CANALES = 4
+ADC_VREF_MV = 1650.0    # DAQ_ADC_VREF_MV y DAQ_ADC_COM_MV
+ADC_COM_MV = 1650.0
 STATUS = [
     (0x01, 'pic_crc', 'CRC (reportado por el dsPIC)'),
     (0x02, 'pic_inicio', 'Encabezado (reportado por el dsPIC)'),
@@ -57,9 +70,25 @@ def crc8(datos):
     return c
 
 
-def respuesta(seq, pos, status):
-    t = bytes([INICIO_PIC, seq]) + (pos & 0xFFFFFFFF).to_bytes(4, 'little') + bytes([status])
+def fase2():
+    return TRAMA_LEN == 16
+
+
+def respuesta(seq, pos, status, adc=b''):
+    """Respuesta esperada del dsPIC. En la fase 2, adc son los 8 bytes de los
+    canales, que no se pueden predecir: se toman de la respuesta recibida."""
+    t = bytes([INICIO_PIC, seq]) + (pos & 0xFFFFFFFF).to_bytes(4, 'little') + bytes([status]) + adc
     return t + bytes([crc8(t)])
+
+
+def codigos_adc(miso):
+    return [int.from_bytes(miso[PIC_ADC0 + 2 * c:PIC_ADC0 + 2 * c + 2], 'little', signed=True)
+            for c in range(ADC_CANALES)]
+
+
+def adc_mv(codigo, vref, com):
+    """Igual que daq_adc_a_mv() en protocolo/daq_protocolo.h."""
+    return com + codigo * vref / 32768.0
 
 
 def distancia(a, b):
@@ -88,6 +117,7 @@ def percentil(ordenados, p):
 
 
 def leer(ruta):
+    global TRAMA_LEN
     meta = {}
     filas = []
     with open(ruta, newline='') as f:
@@ -108,16 +138,21 @@ def leer(ruta):
             'res': r['resultado'],
             'status': int(r['status'], 16) if r['status'] else None,
         })
-    if filas and len(filas[0]['miso']) != TRAMA_LEN:
-        sys.exit(f'{ruta}: tramas de {len(filas[0]["miso"])} bytes. El reporte sólo '
-                 f'conoce la trama de {TRAMA_LEN} bytes de la fase 1 '
-                 '(prueba_enlace_fase2 aún no tiene reporte).')
+    if filas:
+        n = len(filas[0]['miso'])
+        if n not in TRAMAS_CONOCIDAS:
+            sys.exit(f'{ruta}: tramas de {n} bytes; el reporte conoce las de 8 bytes (fase 1) '
+                     'y las de 16 bytes (fase 2).')
+        if any(len(f['miso']) != n or len(f['mosi']) != n for f in filas):
+            sys.exit(f'{ruta}: el registro mezcla tramas de distinta longitud.')
+        TRAMA_LEN = n
     return meta, filas
 
 
 def configuracion(meta):
     args = meta.get('comando', '').split()
-    conf = {'tramas': 100000, 'reloj': 1000000, 'periodo': 0.0, 'lazo': False, 'salida': False}
+    conf = {'tramas': 100000, 'reloj': 1000000, 'periodo': 0.0, 'lazo': False, 'salida': False,
+            'voltaje': None, 'vref': ADC_VREF_MV, 'com': ADC_COM_MV}
     for i, a in enumerate(args):
         sig = args[i + 1] if i + 1 < len(args) else ''
         if a == '-n':
@@ -130,6 +165,12 @@ def configuracion(meta):
             conf['lazo'] = True
         elif a == '-salida':
             conf['salida'] = True
+        elif a == '-voltaje':
+            conf['voltaje'] = float(sig)
+        elif a == '-vref':
+            conf['vref'] = float(sig)
+        elif a == '-com':
+            conf['com'] = float(sig)
     return conf
 
 
@@ -198,9 +239,10 @@ def analizar(filas, conf):
             # El dsPIC repite el número de secuencia de la última trama que
             # aceptó (normalmente la anterior) y el status puede traer una
             # bandera pendiente: se toma la candidata más cercana.
-            candidatas = [respuesta(filas[j]['mosi'][1], pos, st)
+            adc = f['miso'][PIC_ADC0:PIC_ADC0 + 2 * ADC_CANALES] if fase2() else b''
+            candidatas = [respuesta(filas[j]['mosi'][1], pos, st, adc)
                           for j in (i - 1, i - 2, i - 3) if j >= 0
-                          for st in {0, 1, 2, 4, 8, 9, 10, 12, f['miso'][6]}]
+                          for st in {0, 1, 2, 4, 8, 9, 10, 12, f['miso'][PIC_STATUS]}]
             esperada = min(candidatas, key=lambda c: distancia(c, f['miso']))
         analizadas += 1
         if esperada != f['miso']:
@@ -217,10 +259,38 @@ def analizar(filas, conf):
     total_bits = sum(map(sum, mapa))
     a['bits_erroneos'] = total_bits
     a['bits_msb'] = sum(mapa[b][7] for b in range(TRAMA_LEN))
+    if fase2() and not conf['lazo']:
+        a['adc'] = analizar_adc(filas, conf)
     return a
 
 
-def escribir_datos(dir_salida, filas, a):
+def analizar_adc(filas, conf):
+    """Canales del ADS8343 de las respuestas válidas, sin la primera ni las de
+    arranque (sus códigos son 0), como prueba_enlace_fase2."""
+    muestras = []
+    for i, f in enumerate(filas):
+        if i == 0 or f['res'] not in ('ok', 'seq') or es_arranque(filas, i):
+            continue
+        muestras.append((f['t'], codigos_adc(f['miso'])))
+    r = {'n': len(muestras), 'muestras': muestras, 'canales': []}
+    for c in range(ADC_CANALES):
+        codigos = [m[1][c] for m in muestras]
+        if not codigos:
+            r['canales'].append(None)
+            continue
+        mv = [adc_mv(x, conf['vref'], conf['com']) for x in codigos]
+        r['canales'].append({
+            'min': min(mv), 'media': statistics.fmean(mv), 'max': max(mv),
+            'desv': statistics.pstdev(mv),
+            'cod_min': min(codigos), 'cod_max': max(codigos),
+        })
+    canales = [x for x in r['canales'] if x]
+    r['todos_cero'] = bool(canales) and all(x['cod_min'] == 0 and x['cod_max'] == 0 for x in canales)
+    r['todos_menos_uno'] = bool(canales) and all(x['cod_min'] == -1 and x['cod_max'] == -1 for x in canales)
+    return r
+
+
+def escribir_datos(dir_salida, filas, a, conf):
     # Duración de cada transferencia: todos los valores altos y una muestra
     # del resto, para que la gráfica vectorial no pese demasiado.
     umbral = a['dt_p99']
@@ -246,7 +316,16 @@ def escribir_datos(dir_salida, filas, a):
         for i in list(range(0, len(filas), paso)) + [len(filas) - 1]:
             f.write(f"{filas[i]['k']} " + ' '.join(str(a['acumulado'][i][c]) for c, _ in tipos) + '\n')
 
-    # Mapa de bits: filas = byte 0..7, columnas = bit 7..0
+    # Canales del ADS8343 en mV (fase 2), con una muestra de a lo más 4000 puntos
+    if a.get('adc') and a['adc']['n'] > 0:
+        muestras = a['adc']['muestras']
+        paso = max(1, len(muestras) // 4000)
+        with open(os.path.join(dir_salida, 'adc.dat'), 'w') as f:
+            for t, codigos in muestras[::paso]:
+                f.write(f'{t * 1e-6:.6f} ' + ' '.join(
+                    f"{adc_mv(x, conf['vref'], conf['com']):.1f}" for x in codigos) + '\n')
+
+    # Mapa de bits: filas = byte 0..TRAMA_LEN-1, columnas = bit 7..0
     with open(os.path.join(dir_salida, 'bits.dat'), 'w') as f:
         for byte in range(TRAMA_LEN):
             f.write(' '.join(str(a['mapa'][byte][bit]) for bit in range(7, -1, -1)) + '\n')
@@ -313,8 +392,22 @@ set key top left
 plot {curvas}
 """
 
+    if a.get('adc') and a['adc']['n'] > 0:
+        curvas_adc = ', '.join(f"'adc.dat' using 1:{c + 2} with lines lw 1.5 lc rgb '{colores[c]}' "
+                               f"title 'CH{c}'" for c in range(ADC_CANALES))
+        scripts['fig_adc'] = GNUPLOT_COMUN + f"""
+set output 'fig_adc.tex'
+set xlabel 'Tiempo desde el inicio [s]'
+set ylabel 'Voltaje [mV]'
+set yrange [-100:3400]
+set ytics 0, 500, 3300
+set key outside right top Right noreverse nobox
+plot {curvas_adc}
+"""
+
     if a['bits_erroneos'] > 0:
-        scripts['fig_bits'] = GNUPLOT_COMUN.replace('size 15cm,6.5cm', 'size 13cm,8cm') + r"""
+        alto = 8 if TRAMA_LEN == 8 else 12
+        scripts['fig_bits'] = GNUPLOT_COMUN.replace('size 15cm,6.5cm', f'size 13cm,{alto}cm') + f"""
 set output 'fig_bits.tex'
 unset grid
 unset key
@@ -322,9 +415,9 @@ set border 15 lw 1
 set xlabel 'Bit (MSB a la izquierda)'
 set ylabel 'Byte de la trama'
 set xtics ('7' 0, '6' 1, '5' 2, '4' 3, '3' 4, '2' 5, '1' 6, '0' 7) scale 0
-set ytics 0, 1, 7 scale 0
-set yrange [7.5:-0.5]
-set xrange [-0.5:7.5]
+set ytics 0, 1, {TRAMA_LEN - 1} scale 0
+set yrange [{TRAMA_LEN - 0.5}:-0.5]
+set xrange [-0.5:7.5]""" + r"""
 set logscale cb
 set cblabel 'Bits erróneos' offset 2.5
 set rmargin 12
@@ -342,7 +435,8 @@ plot 'bits.dat' matrix using 1:2:($3 > 0 ? $3 : NaN) with image, \
 
 
 def describir(conf):
-    modo = 'lazo interno del FT2232H (sin dsPIC)' if conf['lazo'] else 'FT2232H con el dsPIC (firmware dsPicDaq)'
+    firmware = 'dsPicDaqFase2, trama de 16 bytes con el ADS8343' if fase2() else 'dsPicDaq, trama de 8 bytes'
+    modo = 'lazo interno del FT2232H (sin dsPIC)' if conf['lazo'] else f'FT2232H con el dsPIC (firmware {firmware})'
     ritmo = f"cada {num(conf['periodo'])} $\\mu$s ({num(1e6 / conf['periodo'])} tramas/s)" \
         if conf['periodo'] > 0 else 'lo más rápido posible'
     return modo, ritmo
@@ -369,6 +463,17 @@ def observaciones(a, conf):
         obs.append(f"{num(a['arranque'])} respuestas ({100.0 * a['arranque'] / n:.1f}\\,\\%) traen número de "
                    f"secuencia 0 y posición 0, como la que construye el firmware al arrancar, aunque la trama "
                    f"anterior tenía otra secuencia.")
+    adc = a.get('adc')
+    if adc is not None:
+        if adc['n'] == 0:
+            obs.append('No llegó ninguna respuesta válida con los canales del ADS8343.')
+        elif adc['todos_cero']:
+            obs.append('Todos los códigos del ADS8343 son 0 (DOUT siempre en bajo): el ADC no convierte. '
+                       'Revisar CS (RB7 a la terminal 15), DIN (RB2 a 14), DCLK (RB0 a 16), SHDN (7) a 3.3\\,V '
+                       'y que DOUT (12 a RB1) no esté en corto a GND.')
+        elif adc['todos_menos_uno']:
+            obs.append('Todos los códigos del ADS8343 son $-1$ (DOUT siempre en alto): revisar DOUT '
+                       '(terminal 12 a RB1).')
     if conf['periodo'] > 0:
         obs.append(f"{num(a['dt_sobre_periodo'])} transferencias ({100.0 * a['dt_sobre_periodo'] / n:.2f}\\,\\%) "
                    f"duraron más que el periodo; en Simulink cada una sería un paso atrasado.")
@@ -376,6 +481,45 @@ def observaciones(a, conf):
         obs.append(f"La separación mediana entre el fin de una transferencia y el inicio de la siguiente "
                    f"fue de {a['sep_mediana']:.0f}\\,$\\mu$s (mínima {a['sep_min']:.0f}\\,$\\mu$s), medida en la PC.")
     return obs
+
+
+def salida_dac(conf):
+    """La salida del DAC durante la prueba; VOUTA = 0.66 (V + 2.5)."""
+    if conf['salida']:
+        return 'rampa de $\\pm$1\\,V (\\code{VOUTA} de 0.99 a 2.31\\,V)'
+    if conf['voltaje'] is not None:
+        v = max(-2.5, min(2.5, conf['voltaje']))
+        return (f"fija en {v:.2f}\\,V (\\code{{VOUTA}} = {3.3 * (v + 2.5) / 5.0:.2f}\\,V)")
+    # Sin voltaje: el nivel de reposo cambió entre versiones del firmware
+    return 'deshabilitada (reposo)'
+
+
+def seccion_adc(a, conf):
+    """Tabla de los canales del ADS8343 (fase 2)."""
+    adc = a.get('adc')
+    if adc is None:
+        return ''
+    texto = [r'\section{Entradas analógicas (ADS8343)}', '']
+    if adc['n'] == 0:
+        texto.append('No llegó ninguna respuesta válida con los canales del ADC.')
+        return '\n'.join(texto)
+    texto.append(
+        f"Códigos de {num(adc['n'])} respuestas válidas (sin la primera ni las de arranque), "
+        f"convertidos con VREF = {num(conf['vref'])}\\,mV y COM = {num(conf['com'])}\\,mV: "
+        r'$V = \mathrm{COM} + c\cdot\mathrm{VREF}/32768$, con $c$ el código. '
+        'El dsPIC convierte un canal por vuelta de su lazo principal, así que los cuatro canales '
+        'de una respuesta pueden venir de conversiones consecutivas.')
+    texto += ['', r'\begin{table}[H]', r'\centering',
+              r'\caption{Canales del ADS8343, en mV contra GND.}',
+              r'\begin{tabular}{@{}lrrrrrr@{}}', r'\toprule',
+              r'Canal & Mínimo & Media & Máximo & Desv. est. & Código mín. & Código máx. \\', r'\midrule']
+    for c, x in enumerate(adc['canales']):
+        if x is None:
+            continue
+        texto.append(f"CH{c} & {x['min']:.1f} & {x['media']:.1f} & {x['max']:.1f} & {x['desv']:.1f} & "
+                     f"${x['cod_min']}$ & ${x['cod_max']}$ \\\\")
+    texto += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    return '\n'.join(texto)
 
 
 def generar(ruta_csv):
@@ -389,7 +533,7 @@ def generar(ruta_csv):
     os.makedirs(dir_salida, exist_ok=True)
 
     a = analizar(filas, conf)
-    tipos = escribir_datos(dir_salida, filas, a)
+    tipos = escribir_datos(dir_salida, filas, a, conf)
     figuras = graficar(dir_salida, tipos, a, conf)
     modo, ritmo = describir(conf)
 
@@ -418,6 +562,12 @@ def generar(ruta_csv):
             r'\begin{figure}[H]\centering\input{fig_histograma.tex}'
             r'\caption{Distribución de la duración de las transferencias (20 cubetas por década).}'
             r'\end{figure}')
+    if 'fig_adc' in figuras:
+        secciones_figuras.append(
+            r'\begin{figure}[H]\centering\input{fig_adc.tex}'
+            r'\caption{Canales del ADS8343 en las respuestas válidas, en mV contra GND '
+            f"(VREF = {num(conf['vref'])}\\,mV, COM = {num(conf['com'])}\\,mV)." + '}'
+            r'\end{figure}')
     if 'fig_acumulado' in figuras:
         secciones_figuras.append(
             r'\begin{figure}[H]\centering\input{fig_acumulado.tex}'
@@ -444,7 +594,7 @@ def generar(ruta_csv):
         'MODO': modo,
         'RITMO': ritmo,
         'RELOJ': num(conf['reloj'] / 1000),
-        'SALIDA': 'rampa de $\\pm$1\\,V' if conf['salida'] else 'deshabilitada (0\\,V)',
+        'SALIDA': salida_dac(conf),
         'TRAMAS': num(a['n']),
         'DURACION_TOTAL': f"{a['t_total']:.2f}",
         'TASA': num(a['n'] / a['t_total']) if a['t_total'] > 0 else '--',
@@ -459,6 +609,7 @@ def generar(ruta_csv):
         'OBSERVACIONES': '\n'.join(r'\item ' + o for o in observaciones(a, conf)),
         'NOTAS': r'\input{' + os.path.abspath(notas) + '}' if os.path.exists(notas) else '',
         'FIGURAS': '\n\n'.join(secciones_figuras),
+        'SECCION_ADC': seccion_adc(a, conf),
     }
     for clave, valor in reemplazos.items():
         documento = documento.replace('@@' + clave + '@@', valor)

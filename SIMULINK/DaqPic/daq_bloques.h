@@ -19,6 +19,13 @@
  * initializePic, escribirPic y leerPic son los mismos tres bloques con la
  * interfaz de los bloques anteriores (DAQ_INTERFAZ_ANTERIOR), para usar los
  * modelos existentes sin cambiarlos: mismos nombres, puertos y orden.
+ *
+ * Fase 2 (compilar('fase2'), DAQ_FASE2): los mismos bloques con la trama de
+ * 16 bytes del firmware dsPicDaqFase2, más daqPicAdc, que entrega los cuatro
+ * canales del ADS8343. daqPicInicio guarda en el estado los códigos de la
+ * última respuesta válida. La marca es distinta en cada fase, de modo que un
+ * bloque de la fase 1 rechaza la llave de un daqPicInicio de la fase 2 y al
+ * revés (las dos versiones no se entienden con el mismo firmware).
  */
 #ifndef DAQ_BLOQUES_H
 #define DAQ_BLOQUES_H
@@ -34,7 +41,13 @@
 #include <windows.h>
 #endif
 
+#ifdef DAQ_FASE2
+#define DAQ_BLOQUES_MAGIA 0x44415132u   /* "DAQ2" */
+#define DAQ_FIRMWARE      "dsPicDaqFase2"
+#else
 #define DAQ_BLOQUES_MAGIA 0x44415150u   /* "DAQP" */
+#define DAQ_FIRMWARE      "dsPicDaq"
+#endif
 
 /* Nombre del bloque para los mensajes */
 #define DAQ_STR2(x) #x
@@ -58,6 +71,10 @@ struct EstadoDaq {
     double posicion;        /* cuentas del encoder, relativas al inicio */
     double errores;         /* errores de comunicación acumulados */
     double atrasos;         /* pasos atrasados respecto al tiempo real */
+#ifdef DAQ_FASE2
+    int16_t adc[DAQ_ADC_CANALES];   /* códigos del ADS8343 de la última
+                                       respuesta válida (0 antes de la primera) */
+#endif
 };
 
 static inline double daq_llave(const EstadoDaq *e)

@@ -328,7 +328,7 @@ static inline bool enlace_abrir(DWORD reloj, bool lazo, FT_HANDLE *h, char *erro
     return true;
 }
 
-/* Deja la salida en reposo (VOUTA = 0 V) con una trama y cierra el canal */
+/* Deja la salida en reposo (0 V, VOUTA = 1.65 V) con una trama y cierra el canal */
 static inline void enlace_cerrar(FT_HANDLE h, bool lazo, uint8_t seq)
 {
     uint8_t tx[DAQ_TRAMA_LEN];

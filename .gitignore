@@ -46,7 +46,7 @@ sfprj/
 # ---------------------------------------------------------------------------
 # Herramientas de la PC (compilación con MSVC)
 # ---------------------------------------------------------------------------
-# prueba_enlace.exe y sus DLL se conservan a propósito: permiten ejecutar la
+# prueba_enlace.exe, prueba_enlace_fase2.exe y sus DLL se conservan a propósito: permiten ejecutar la
 # prueba en Windows sin Visual Studio.
 herramientas/**/*.obj
 herramientas/**/*.pdb
@@ -91,6 +91,7 @@ resultados/**/*.ppm
 
 # Arnés de las S-Functions
 herramientas/arnes_simulink/arnes
+herramientas/arnes_simulink/arnes_fase2
 herramientas/arnes_simulink/obj/
 
 docs/

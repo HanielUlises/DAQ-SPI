@@ -1,7 +1,11 @@
 /* Ejecuta las S-Functions de SIMULINK/DaqPic como lo haría Simulink, contra la
  * tarjeta real: mdlInitializeSizes, mdlInitializeSampleTimes, mdlStart, una
  * pausa de inicialización, luego por paso todos los mdlOutputs y después
- * todos los mdlUpdate, y al final mdlTerminate. */
+ * todos los mdlUpdate, y al final mdlTerminate.
+ *
+ * Con -DDAQ_FASE2 (make fase2) prueba los bloques de compilar('fase2'): la
+ * trama de 16 bytes y daqPicAdc. -sin-tarjeta ejecuta sólo las pruebas que no
+ * usan el FT2232H. */
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -9,8 +13,13 @@
 #include "simulacion/arnes.h"
 #include "../../SIMULINK/DaqPic/daq_bloques.h"
 
-extern SFuncion sfun_daqPic, sfun_daqPicInicio, sfun_daqPicEscribir, sfun_daqPicLeer;
+extern SFuncion sfun_daqPicInicio, sfun_daqPicEscribir, sfun_daqPicLeer;
 extern SFuncion sfun_initializePic, sfun_escribirPic, sfun_leerPic;
+#ifdef DAQ_FASE2
+extern SFuncion sfun_daqPicAdc;
+#else
+extern SFuncion sfun_daqPic;
+#endif
 
 static int fallas = 0;
 static void revisar(bool ok, const char *que)
@@ -30,6 +39,52 @@ static void preparar(SFuncion &f, SimStruct &S, double ts, double tr)
 
 static double voltaje(int k) { return 0.5 * sin(2.0 * M_PI * 0.5 * k * 0.001); }
 
+#ifdef DAQ_FASE2
+static bool cerca(double a, double b, double tol) { return fabs(a - b) <= tol; }
+
+/* daqPicAdc contra un estado armado a mano: no usa la tarjeta */
+static void prueba_adc_sin_tarjeta()
+{
+    printf("daqPicAdc sin tarjeta\n");
+    SimStruct S;
+    preparar(sfun_daqPicAdc, S, 1650.0, 1650.0);
+    revisar(S.nin == 1 && S.nout == 1 && S.ancho_out[0] == DAQ_ADC_CANALES,
+            "una entrada (llave) y una salida de 4 canales");
+    revisar(S.ts == INHERITED_SAMPLE_TIME, "periodo heredado");
+
+    S.in[0][0] = 0.0;
+    sfun_daqPicAdc.salidas(&S, 0);
+    revisar(S.error != NULL, "rechaza una llave en 0");
+    S.error = NULL;
+
+    EstadoDaq e = {};
+    e.magia = 0x44415150u;  /* la marca de la fase 1 */
+    S.in[0][0] = daq_llave(&e);
+    sfun_daqPicAdc.salidas(&S, 0);
+    revisar(S.error != NULL, "rechaza la llave de un daqPicInicio de la fase 1");
+    S.error = NULL;
+
+    e.magia = DAQ_BLOQUES_MAGIA;
+    const int16_t codigos[DAQ_ADC_CANALES] = {-32768, 0, 32767, -16384};
+    memcpy(e.adc, codigos, sizeof codigos);
+    sfun_daqPicAdc.salidas(&S, 0);
+    revisar(S.error == NULL, "acepta la llave de la fase 2");
+    revisar(cerca(S.out[0][0], 0.0, 1e-9) && cerca(S.out[0][1], 1.65, 1e-9) &&
+            cerca(S.out[0][2], 3.29995, 1e-4) && cerca(S.out[0][3], 0.825, 1e-9),
+            "códigos -32768, 0, 32767 y -16384 -> 0, 1.65, 3.3 y 0.825 V");
+
+    SimStruct S2;
+    preparar(sfun_daqPicAdc, S2, 1600.0, 1700.0);
+    S2.in[0][0] = daq_llave(&e);
+    sfun_daqPicAdc.salidas(&S2, 0);
+    revisar(cerca(S2.out[0][0], 0.1, 1e-9) && cerca(S2.out[0][1], 1.7, 1e-9),
+            "usa VREF y COM de los parámetros (1600 y 1700 mV)");
+    sfun_daqPicAdc.terminar(&S);
+    sfun_daqPicAdc.terminar(&S2);
+}
+#endif
+
+#ifndef DAQ_FASE2
 static void prueba_daqpic(int pasos)
 {
     printf("daqPic, %d pasos a 1 kHz, 300 ms entre mdlStart y el primer paso\n", pasos);
@@ -56,6 +111,7 @@ static void prueba_daqpic(int pasos)
     sfun_daqPic.terminar(&S);
     revisar(S.pwork[0] == NULL, "mdlTerminate libera el estado");
 }
+#endif
 
 static void prueba_bloques(int pasos, bool con_escritura)
 {
@@ -67,6 +123,11 @@ static void prueba_bloques(int pasos, bool con_escritura)
     preparar(sfun_daqPicLeer, Sl, 0, 0);
     revisar(Si.nin == 0 && Si.nout == 1 && Se.nin == 2 && Se.nout == 0 &&
             Sl.nin == 1 && Sl.nout == 3, "puertos");
+#ifdef DAQ_FASE2
+    SimStruct Sa;
+    preparar(sfun_daqPicAdc, Sa, DAQ_ADC_VREF_MV, DAQ_ADC_COM_MV);
+    double adc_min = 1e9, adc_max = -1e9;
+#endif
     revisar(Si.ts == 0.001 && Se.ts == INHERITED_SAMPLE_TIME && Sl.ts == INHERITED_SAMPLE_TIME,
             "periodos (Inicio fijo, los otros heredados)");
 
@@ -111,6 +172,14 @@ static void prueba_bloques(int pasos, bool con_escritura)
         }
         if (k == 0) revisar(Sl.out[0][0] == 0.0, "posición 0 en el primer paso");
         if (k == 2) atrasos_paso1 = Sl.out[2][0];
+#ifdef DAQ_FASE2
+        Sa.in[0][0] = Si.out[0][0];
+        sfun_daqPicAdc.salidas(&Sa, 0);
+        for (unsigned c = 0; c < DAQ_ADC_CANALES; c++) {
+            adc_min = fmin(adc_min, Sa.out[0][c]);
+            adc_max = fmax(adc_max, Sa.out[0][c]);
+        }
+#endif
         const EstadoDaq *e = daq_estado(Si.out[0][0]);
         if (e == NULL || (con_escritura && e->dac != daq_voltaje_a_dac(voltaje(k))) ||
             e->salida != con_escritura) {
@@ -125,6 +194,13 @@ static void prueba_bloques(int pasos, bool con_escritura)
                                   : "sin Escribir la salida queda deshabilitada");
     revisar(atrasos_paso1 == 0.0, "la pausa de inicialización no cuenta como atraso");
     revisar(Sl.out[1][0] == 0.0, "sin errores (la vigilancia de la pausa no cuenta)");
+#ifdef DAQ_FASE2
+    printf("  ADS8343: %.3f a %.3f V, último CH0..CH3 = %.3f %.3f %.3f %.3f V\n", adc_min, adc_max,
+           Sa.out[0][0], Sa.out[0][1], Sa.out[0][2], Sa.out[0][3]);
+    revisar(Sa.error == NULL, "daqPicAdc acepta la llave de Inicio");
+    revisar(adc_min >= -0.001 && adc_max <= 3.301, "los cuatro canales en [0, 3.3] V");
+    sfun_daqPicAdc.terminar(&Sa);
+#endif
     const double llave = Si.out[0][0];
     sfun_daqPicEscribir.terminar(&Se);
     sfun_daqPicLeer.terminar(&Sl);
@@ -212,8 +288,23 @@ static void prueba_anteriores(int pasos)
 
 int main(int argc, char **argv)
 {
-    const int pasos = argc > 1 ? atoi(argv[1]) : 10000;
+    int pasos = 10000;
+    bool sin_tarjeta = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-sin-tarjeta")) sin_tarjeta = true;
+        else pasos = atoi(argv[i]);
+    }
+#ifdef DAQ_FASE2
+    printf("FASE 2: trama de %u bytes, firmware %s\n", (unsigned)DAQ_TRAMA_LEN, DAQ_FIRMWARE);
+    prueba_adc_sin_tarjeta();
+#endif
+    if (sin_tarjeta) {
+        printf(fallas ? "\n%d FALLAS\n" : "\nTODO CORRECTO (sin tarjeta)\n", fallas);
+        return fallas != 0;
+    }
+#ifndef DAQ_FASE2
     prueba_daqpic(pasos);
+#endif
     prueba_bloques(pasos, true);
     prueba_bloques(pasos / 10, false);
     prueba_anteriores(pasos);

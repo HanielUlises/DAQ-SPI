@@ -19,7 +19,8 @@ struct SimStruct {
     const char *error;
     int nin, nout;
     double in[4][1];
-    double out[4][1];
+    double out[4][4];       /* hasta 4 elementos por puerto (daqPicAdc) */
+    int ancho_out[4];
     void *pwork[2];
     double ts;              /* el arnés lo reemplaza por el periodo resuelto */
     double paso_fijo;
@@ -37,7 +38,7 @@ struct SimStruct {
 #define ssSetInputPortComplexSignal(S, i, c) ((void)0)
 #define ssSetInputPortDirectFeedThrough(S, i, d) ((void)0)
 #define ssSetInputPortRequiredContiguous(S, i, c) ((void)0)
-#define ssSetOutputPortWidth(S, i, w) ((void)0)
+#define ssSetOutputPortWidth(S, i, w) ((S)->ancho_out[i] = (w))
 #define ssSetOutputPortDataType(S, i, t) ((void)0)
 #define ssSetOutputPortComplexSignal(S, i, c) ((void)0)
 #define ssSetNumContStates(S, n) ((void)0)

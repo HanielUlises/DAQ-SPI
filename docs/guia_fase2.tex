@@ -62,6 +62,7 @@
 \author{Haniel Ulises\\Servicio social}
 \date{15 de diciembre de 2026}
 
+\setcounter{tocdepth}{2}
 \begin{document}
 \emergencystretch=3em
 \maketitle
@@ -84,7 +85,10 @@ firmware que lo lee, la trama que transporta los códigos, y los programas de
 la PC que los convierten a voltaje. Las secciones finales dan el
 procedimiento de prueba y el estado del trabajo.
 
-Los cambios están en tres commits de la rama \code{main}:
+El capítulo de Simulink describe también los modelos \code{DaqCompleto},
+\code{DaqBasico} y \code{DaqSistema}, que usan los bloques de la fase 2 y
+todavía no tienen commit. Los demás cambios están en tres commits de la
+rama \code{main}:
 
 \begin{center}
 \small
@@ -187,14 +191,11 @@ Cada conversión empieza con un byte de control por DIN:
 \end{tikzpicture}
 \end{center}
 
-\begin{itemize}
-\item S $=1$ marca el inicio.
-\item A2--A0 eligen el canal. La asignación no es binaria; se toma de la
-  tabla III de la hoja de datos: CH0 $=001$, CH1 $=101$, CH2 $=010$,
-  CH3 $=110$.
-\item SGL/DIF $=1$ selecciona una sola terminal (contra COM).
-\item PD1 $=$ PD0 $=1$: reloj externo y sin apagado entre conversiones.
-\end{itemize}
+El bit S, en 1, marca el inicio. A2, A1 y A0 eligen el canal; la
+asignación no es binaria y se toma de la tabla III de la hoja de datos:
+CH0 $=001$, CH1 $=101$, CH2 $=010$ y CH3 $=110$. SGL/DIF en 1 selecciona
+el modo de una sola terminal, contra COM. PD1 y PD0 en 1 eligen reloj
+externo y mantienen el convertidor encendido entre conversiones.
 
 Con esos valores el byte se arma con la macro
 \begin{lstlisting}[language=C]
@@ -405,15 +406,12 @@ el nombre y el número de la terminal.}
 
 El reparto del bus funciona porque cada dispositivo ignora el tráfico que
 no es suyo:
-\begin{itemize}
-\item Mientras se convierte un canal del ADC, \code{SYNC} permanece en alto
-  y el DAC8554 no desplaza datos.
-\item Mientras se escribe al DAC, el \code{CS} del ADC está en alto: el
-  ADS8343 no toma DIN y deja DOUT en alta impedancia.
-\item Las dos transferencias se hacen desde el lazo principal del dsPIC,
-  una después de otra. La interrupción del enlace no usa SPI2, así que no
-  hay acceso concurrente al bus (sección~\ref{sec:lazo}).
-\end{itemize}
+Mientras se convierte un canal del ADC, \code{SYNC} permanece en alto y
+el DAC8554 no desplaza datos. Mientras se escribe al DAC, el \code{CS} del
+ADC está en alto, de modo que el ADS8343 no toma DIN y deja DOUT en alta
+impedancia. Además, las dos transferencias se hacen desde el lazo principal
+del dsPIC, una después de otra, y la interrupción del enlace no usa SPI2,
+así que no hay acceso concurrente al bus (sección~\ref{sec:lazo}).
 
 \subsection{Terminales del ADS8343}
 
@@ -489,21 +487,20 @@ Función & Descripción \\
 
 \subsubsection{Inicialización}
 
-\begin{enumerate}
-\item \code{CS} en alto antes de hacer salida a RB7, para no generar un
-  flanco de selección.
-\item MCC deja RB7 y RB1 como entradas analógicas; se limpian
-  \code{ANSELB7} y \code{ANSELB1}. RB7 queda como salida y RB1 como
-  entrada.
-\item La configuración de MCC para el DAC sólo usa SCK2 y SDO2. La entrada
-  SDI2 se asigna por PPS a RP33 (RB1). La escritura de
-  \code{RPINR22bits.SDI2R} va entre dos llamadas a
-  \code{\_\_builtin\_write\_RPCON()}: con \code{0x0000} se desbloquean los
-  registros de PPS y con \code{0x0800} se vuelven a bloquear.
-\item Se hace una conversión y se descarta. Tras el arranque no se sabe en
-  qué modo de reloj quedó el ADS8343, y un cambio de modo hace inválida la
-  conversión en curso.
-\end{enumerate}
+Primero se pone \code{CS} en alto y después se hace salida a RB7, para no
+generar un flanco de selección. MCC deja RB7 y RB1 como entradas
+analógicas, así que se limpian \code{ANSELB7} y \code{ANSELB1}; RB7 queda
+como salida y RB1 como entrada.
+
+La configuración de MCC para el DAC sólo usa SCK2 y SDO2, por lo que la
+entrada SDI2 no está asignada. Se asigna por PPS a RP33, que es RB1. La
+escritura de \code{RPINR22bits.SDI2R} va entre dos llamadas a
+\code{\_\_builtin\_write\_RPCON()}: con \code{0x0000} se desbloquean los
+registros de PPS y con \code{0x0800} se vuelven a bloquear.
+
+Por último se hace una conversión y se descarta. Tras el arranque no se
+sabe en qué modo de reloj quedó el ADS8343, y un cambio de modo invalida la
+conversión en curso.
 
 \subsubsection{Cambio de modo de SPI2}
 
@@ -598,16 +595,14 @@ while (1)
 \end{figure}
 
 Consecuencias:
-\begin{itemize}
-\item Un valor nuevo para el DAC espera a lo más una conversión, unos
-  50\us. Con el periodo de muestreo de 1\,ms de las pruebas, el retraso
-  agregado es menor al 5\,\% del periodo.
-\item Los cuatro canales se renuevan cada $\approx 200\,\mu$s. No son
-  simultáneos: entre dos canales consecutivos hay unos 50\us.
-\item SPI2 sólo se usa desde el lazo principal. La escritura al DAC y la
-  conversión nunca se traslapan, por lo que no hace falta exclusión mutua
-  sobre el bus.
-\end{itemize}
+De esta organización se siguen tres propiedades. Un valor nuevo para el
+DAC espera a lo más una conversión, unos 50\us; con el periodo de muestreo
+de 1\,ms de las pruebas, el retraso agregado es menor al 5\,\% del periodo.
+Los cuatro canales se renuevan cada $\approx 200\,\mu$s y no son
+simultáneos: entre dos canales consecutivos hay unos 50\us. Por último,
+SPI2 sólo se usa desde el lazo principal; la escritura al DAC y la
+conversión nunca se traslapan y no hace falta exclusión mutua sobre el
+bus.
 
 \subsection{Cambios en \code{enlace.c}}
 
@@ -817,16 +812,14 @@ Acepta las opciones de \code{prueba\_enlace} (\code{-n}, \code{-periodo},
 \end{lstlisting}
 Al terminar, además del resumen de errores del enlace, imprime por canal el
 mínimo, la media y el máximo en mV y los códigos extremos. Revisa dos casos
-que indican que el convertidor no está convirtiendo:
+que indican que el convertidor no está convirtiendo.
 
-\begin{itemize}
-\item Todos los códigos son 0: DOUT está siempre en bajo. Los cuatro canales
-  marcan COM ($\approx 1650$\,mV). Causas: \code{CS}, DIN o DCLK no llegan,
-  \code{SHDN} en bajo, o DOUT en corto a GND.
-\item Todos los códigos son $-1$: DOUT siempre en alto; el pull-up de RB1
-  lo sostiene porque la terminal 12 no está conectada, o está en corto a
-  3.3\,V.
-\end{itemize}
+Si todos los códigos son 0, DOUT está siempre en bajo y los cuatro canales
+marcan COM ($\approx 1650$\,mV); las causas posibles son que \code{CS}, DIN
+o DCLK no lleguen, que \code{SHDN} esté en bajo o que DOUT esté en corto a
+GND. Si todos son $-1$, DOUT está siempre en alto: la terminal 12 no está
+conectada y el pull-up de RB1 sostiene la línea, o está en corto a
+3.3\,V.
 
 \subsection{\code{visor\_enlace\_fase2}}
 
@@ -837,17 +830,14 @@ visor_enlace_fase2 -simulado -periodo 1000
 \end{lstlisting}
 
 Es el visor de la fase 1 (modelo, Scope, contadores, tramas con error) con
-tres agregados:
-\begin{itemize}
-\item Panel \emph{Entradas analógicas (ADS8343)}: cada canal en mV con una
-  barra de 0 a 3.3\,V, su código, y el mínimo, la media y el máximo desde
-  el inicio. VREF y COM se editan ahí, también con la prueba en curso.
-  Casillas para elegir qué canales se grafican.
-\item Display \emph{Entradas analógicas ADS8343 [mV]} en el Scope, de 0 a
-  3.3\,V, con el eje de tiempo ligado a los demás.
-\item \code{ch0} a \code{ch3}, en mV, en el archivo de \emph{To Workspace}
-  (\code{.mat} o \code{.csv}).
-\end{itemize}
+tres agregados. El panel \emph{Entradas analógicas (ADS8343)}, a la izquierda, muestra
+cada canal en mV con una barra de 0 a 3.3\,V, su código y el mínimo, la
+media y el máximo desde el inicio. Ahí se editan VREF y COM, también con la
+prueba en curso, y unas casillas eligen qué canales se grafican. En el
+Scope se agrega el display \emph{Entradas analógicas ADS8343 [mV]}, de 0 a
+3.3\,V, con el eje de tiempo ligado a los demás. El archivo de \emph{To
+Workspace} (\code{.mat} o \code{.csv}) incluye \code{ch0} a \code{ch3} en
+mV.
 
 Con \code{-simulado} no se usa hardware: CH0 es una senoidal de 0.5\,Hz,
 CH1 sigue a la salida del DAC, CH2 está en GND y CH3 en 3.3\,V.
@@ -861,15 +851,13 @@ diferencia en el byte del CRC.
 \code{panel\_fase2} es una ventana ImGui sin modelo ni PID, hecha para los
 pasos de la sección~\ref{sec:procedimiento}. Usa el núcleo de
 \code{prueba\_enlace} en un hilo aparte y el simulador del visor.
-\begin{itemize}
-\item Los cuatro canales en grande (mV, barra, código, mínimo y máximo) y su
-  gráfica contra el tiempo.
-\item Salida del DAC fija (botones para $-2$, 0 y 1\,V), rampa o senoidal,
-  con el \code{VOUTA} esperado, que se grafica junto a los canales.
-\item Encoder y estado del enlace: tramas, errores, duración.
-\item Comprobaciones automáticas: enlace sin errores, ADC convirtiendo, y
-  CH1 igual a \code{VOUTA}.
-\end{itemize}
+Muestra los cuatro canales en grande (mV, barra, código, mínimo y máximo)
+y su gráfica contra el tiempo. La salida del DAC puede ser fija, con
+botones para $-2$, 0 y 1\,V, una rampa o una senoidal; el \code{VOUTA}
+esperado se indica y se grafica junto a los canales. También muestra el
+encoder y el estado del enlace (tramas, errores, duración) y hace tres
+comprobaciones automáticas: enlace sin errores, ADC convirtiendo y CH1
+igual a \code{VOUTA}.
 \begin{lstlisting}
 panel_fase2 [-simulado] [-periodo us] [-reloj Hz] [-vref mV] [-com mV]
             [-iniciar] [-salida] [-captura archivo.ppm]
@@ -879,15 +867,12 @@ panel_fase2 [-simulado] [-periodo us] [-reloj Hz] [-vref mV] [-com mV]
 
 \code{herramientas/reporte/reporte.py} reconoce la fase por la longitud de
 las tramas del CSV que escribe \code{-registro} (8 o 16 bytes; cualquier
-otra se rechaza). Con 16 bytes agrega:
-\begin{itemize}
-\item una tabla con el mínimo, la media, el máximo y la desviación estándar
-  de cada canal en mV, con los \code{-vref} y \code{-com} del comando;
-\item una gráfica de los cuatro canales contra el tiempo (a lo más 4000
-  puntos);
-\item el mapa de bits de 16 bytes;
-\item una observación si todos los códigos son 0 o $-1$.
-\end{itemize}
+otra se rechaza). Con 16 bytes agrega
+una tabla con el mínimo, la media, el máximo y la desviación estándar de
+cada canal en mV, calculados con los \code{-vref} y \code{-com} del
+comando; una gráfica de los cuatro canales contra el tiempo, con a lo más
+4000 puntos; el mapa de bits de 16 bytes, y una observación cuando todos
+los códigos son 0 o $-1$.
 \begin{lstlisting}
 prueba_enlace_fase2 -n 20000 -periodo 1000 -salida -vref 1648 -com 1648 \
     -registro resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
@@ -898,7 +883,54 @@ python3 herramientas/reporte/reporte.py resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
 \section{Simulink}
 \label{sec:simulink}
 
-\subsection{Compilación de los bloques}
+La fase 2 agrega un bloque, \code{daqPicAdc}, y cuatro modelos que lo usan.
+Los modelos difieren en lo que se quiere observar. \code{DaqPicFase2Prueba}
+es una prueba de 10\,s con criterio de aceptación fijo. \code{DaqBasico}
+reproduce la forma de los modelos originales con los bloques nuevos.
+\code{DaqCompleto} muestra en una sola ventana todo lo que entrega la
+tarjeta, sin control. \code{DaqSistema} es el modelo de trabajo: referencia,
+controladores de posición y velocidad, seguridad, medición, diagnóstico y
+registro, con una versión simulada que sustituye la tarjeta por un modelo
+del motor. La tabla~\ref{tab:modelos} los resume.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+Modelo & Se crea con & Contenido \\
+\midrule
+\code{DaqPicFase2Prueba} & \code{crear\_modelo\_fase2} & Senoidal de 1\,V
+  durante 10\,s; CH1 contra \code{VOUTA} esperado. \\
+\code{DaqBasico\_fase2} & \code{abrir\_basico('fase2')} & Bloques de la
+  tarjeta, senoidal de 0.5\,V, displays y Scope. \\
+\code{DaqCompleto} & \code{crear\_modelo\_completo} & Fuente conmutable,
+  encoder con estadísticas, ADC, enlace; sin límite de tiempo. \\
+\code{DaqSistema\_fase2} & \code{iniciar('fase2')} & Lazo abierto, PID de
+  posición, PI de velocidad, seguridad, registro. \\
+\code{DaqSistema\_simulado} & \code{iniciar('simulado')} & El mismo modelo
+  con un motor de CD simulado en lugar de la tarjeta. \\
+\bottomrule
+\end{tabularx}
+\caption{Modelos de Simulink de la fase 2.}
+\label{tab:modelos}
+\end{table}
+
+Todos usan el solver discreto de paso fijo con $T_s = 1$\,ms, el periodo de
+una transferencia SPI. Ninguno usa bloques continuos.
+
+\subsection{Bloques de la tarjeta en la fase 2}
+
+Los modelos se construyen con los bloques de tres partes de la fase 1, que
+comparten un estado a través de una \emph{llave} (un número de punto
+flotante que codifica la dirección de la estructura de estado).
+\code{daqPicInicio} abre el FT2232H, verifica que el dsPIC responda, ejecuta
+una transferencia por paso y entrega la llave. \code{daqPicEscribir} recibe
+la llave y el voltaje en $\pm 2.5$\,V y deja el código del DAC para la
+siguiente transferencia. \code{daqPicLeer} recibe la llave y entrega la
+posición en cuentas, los errores de comunicación acumulados y los pasos
+atrasados. En la fase 2 se suma \code{daqPicAdc}, que recibe la misma llave
+y entrega los cuatro canales en V.
 
 \code{compilar.m} recibe la fase:
 \begin{lstlisting}[language=Matlab]
@@ -906,90 +938,511 @@ python3 herramientas/reporte/reporte.py resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
 >> compilar            % fase 1, en SIMULINK/DaqPic
 >> compilar('fase2')   % fase 2, en SIMULINK/DaqPic/fase2
 \end{lstlisting}
-
 Con \code{'fase2'} compila con \code{-DDAQ\_FASE2} y \code{-outdir fase2}
 los bloques \code{daqPicInicio}, \code{daqPicEscribir}, \code{daqPicLeer},
-\code{initializePic}, \code{escribirPic}, \code{leerPic} y el bloque nuevo
-\code{daqPicAdc}, y copia a \code{fase2} \code{libmpsse.dll} y
+\code{initializePic}, \code{escribirPic}, \code{leerPic} y \code{daqPicAdc},
+y copia a \code{fase2} las bibliotecas \code{libmpsse.dll} y
 \code{msvcr120.dll}, que deben estar junto a los \code{.mexw64} que las
 cargan. \code{daqPic}, el bloque único, no se compila en la fase 2 porque no
 tiene salida para el ADC.
 
-\subsection{Separación de las dos fases}
+\paragraph{Separación de las fases.} Los \code{.mexw64} de las dos fases se
+llaman igual. MATLAB da precedencia a la carpeta actual, así que un modelo
+de la fase 2 debe simularse con la carpeta de la fase 2 como carpeta actual;
+los scripts que crean o abren los modelos hacen ese cambio de carpeta. Como
+segunda protección, la estructura de estado lleva una marca distinta en
+cada fase, \code{0x44415150} (\code{"DAQP"}) en la fase 1 y
+\code{0x44415132} (\code{"DAQ2"}) en la fase 2, y un bloque rechaza la llave
+de un \code{daqPicInicio} de la otra fase. Si el firmware no corresponde,
+\code{daqPicInicio} avisa al iniciar que el dsPIC no respondió con el
+protocolo esperado y nombra el firmware correcto (\code{DAQ\_FIRMWARE}). En
+la fase 2 \code{daqPicInicio} guarda además en el estado los cuatro códigos
+de la última respuesta válida (\code{e->comun.adc}, en 0 antes de la
+primera).
 
-Los \code{.mexw64} de las dos fases se llaman igual. MATLAB da precedencia a
-la carpeta actual, así que un modelo de la fase 2 debe simularse con
-\code{SIMULINK/DaqPic/fase2} como carpeta actual. Como segunda protección,
-la estructura de estado que comparten los bloques (la \emph{llave}) lleva
-una marca distinta en cada fase:
+\paragraph{Bloque \code{daqPicAdc}.} Tiene una entrada, la llave, y una
+salida de cuatro elementos con CH0 a CH3 en V contra GND. Sus dos
+parámetros son VREF y COM en mV, los medidos en el nodo del divisor; si no
+se han medido se usa 1650 para ambos. VREF se acepta entre 100 y 3300\,mV y
+COM entre 0 y 3300\,mV, de modo que un valor escrito en V por error se
+rechaza. El periodo es heredado. Igual que \code{daqPicLeer}, no usa el
+FT2232H: aplica la ecuación~\eqref{eq:adc} a los códigos que
+\code{daqPicInicio} recibió en la transferencia del paso anterior y divide
+entre 1000. Los canales tienen por eso el mismo retardo que la posición del
+encoder, dos periodos entre la escritura de un voltaje y la lectura de su
+efecto. Si el archivo se compila sin \code{DAQ\_FASE2}, una directiva
+\code{\#error} detiene la compilación e indica usar \code{compilar('fase2')}.
 
-\begin{center}
+\paragraph{Retardo de dos periodos.} En el paso $k$ la PC envía el voltaje
+calculado en el paso $k-1$ y recibe la respuesta que el dsPIC armó al
+terminar la transferencia del paso $k-1$. Entre el voltaje que sale de
+\code{daqPicEscribir} en el paso $k$ y la medición de su efecto en
+\code{daqPicLeer} o \code{daqPicAdc} pasan dos periodos. Ningún bloque de la
+tarjeta tiene transmisión directa de su entrada de voltaje a sus salidas,
+por lo que un lazo cerrado alrededor de ellos no forma lazos algebraicos.
+
+\subsection{Modelo de prueba \code{DaqPicFase2Prueba}}
+
+\code{crear\_modelo\_fase2.m} compila los bloques de la fase 2 si faltan,
+cambia a la carpeta \code{fase2} de \code{SIMULINK/DaqPic}, construye el
+modelo bloque por bloque
+con \code{add\_block} y \code{add\_line}, lo guarda y lo abre. La
+figura~\ref{fig:prueba} muestra su estructura.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  b/.style={draw=black!75, semithick, fill=white, align=center,
+            minimum height=0.8cm, minimum width=2.0cm}]
+  \node[b] (seno) at (0,2.4) {Senoidal\\1\,V, 0.5\,Hz};
+  \node[b] (ini)  at (0,0)   {daqPicInicio\\0.001, 1};
+  \node[b] (vo)   at (3.8,3.9) {$+2.5$, $\times 3.3/5$\\VOUTA esperado};
+  \node[b] (esc)  at (3.8,2.4) {daqPicEscribir};
+  \node[b] (leer) at (3.8,0.8) {daqPicLeer};
+  \node[b] (adc)  at (3.8,-0.8) {daqPicAdc\\1650, 1650};
+  \node[b, fill=black!7] (sc1) at (8.2,2.4) {Scope\\Voltaje y posición};
+  \node[b, fill=black!7] (err) at (8.2,0.8) {Displays\\Errores, Atrasos};
+  \node[b, fill=black!7] (sc2) at (8.2,-0.8) {Scope\\ADS8343 [V]};
+  \node[b, fill=black!7] (ws)  at (8.2,-2.2) {To Workspace\\\code{adc}};
+  % senoidal
+  \draw[sig] ($(seno.east)+(0,0.15)$) -- ($(esc.west)+(0,0.15)$);
+  \draw[sig] (seno.north) |- (vo.west);
+  \draw[sig] (0,3.25) -- (6.5,3.25) |- ($(sc1.west)+(0,0.15)$);
+  \fill (0,3.25) circle (1.4pt);
+  % llave
+  \draw[semithick] (ini.east) -- (1.8,0);
+  \draw[sig] (1.8,0) |- ($(esc.west)+(0,-0.15)$);
+  \draw[sig] (1.8,0) |- (leer.west);
+  \draw[sig] (1.8,0) |- (adc.west);
+  \fill (1.8,0) circle (1.4pt);
+  % lecturas
+  \draw[sig] ($(leer.east)+(0,0.15)$) -- (6.1,0.95) |- ($(sc1.west)+(0,-0.15)$);
+  \draw[sig] ($(leer.east)+(0,-0.15)$) -- ($(err.west)+(0,-0.15)$);
+  \draw[sig] (adc.east) -- node[above] {CH0..CH3} (sc2.west);
+  \draw[sig] (adc.south) |- (ws.west);
+  \draw[sig] (vo.east) -- (9.8,3.9) |- (sc2.east);
+\end{tikzpicture}
+\caption{Estructura de \code{DaqPicFase2Prueba}. La línea que sale de
+\code{daqPicInicio} es la llave. En el modelo un Demux y un
+Mux juntan \code{VOUTA} esperado y los cuatro canales en una sola señal de
+cinco elementos para el Scope.}
+\label{fig:prueba}
+\end{figure}
+
+La fuente es una senoidal de amplitud 1\,V y 0.5\,Hz con periodo de
+muestreo de 1\,ms, y la simulación dura 10\,s. \code{daqPicInicio} recibe
+los parámetros \code{0.001, 1}: periodo de 1\,ms y sincronización con el
+reloj de la PC, de modo que cada paso de simulación dura un milisegundo
+real. La rama de arriba calcula lo que debe medirse en \code{VOUTA} a partir
+del voltaje pedido, con un bloque Bias de $+2.5$ y una ganancia de
+$3.3/5$:
+\begin{equation*}
+\text{VOUTA}_{\text{esperado}} = \frac{3.3}{5}\,(u + 2.5)
+  = 0.66\,(u + 2.5)\ \text{V},
+\end{equation*}
+que para $u$ entre $-1$ y $1$\,V va de 0.99 a 2.31\,V. Con \code{VOUTA}
+unida a CH1, la curva de CH1 en el Scope \emph{ADS8343 [V]} debe quedar
+sobre la de \code{VOUTA} esperado, con un desfase de dos periodos (2\,ms),
+que a 0.5\,Hz no se distingue en la gráfica. Los canales que estén en GND
+marcan 0\,V. Los displays \code{Errores} y \code{Atrasos}, conectados a las
+salidas 2 y 3 de \code{daqPicLeer}, deben permanecer en 0. Al terminar, los
+canales quedan en la variable \code{adc} del workspace como estructura con
+tiempo. La senoidal habilita la salida, por lo que el motor y la etapa de
+potencia deben estar desconectados.
+
+\subsection{Modelo básico \code{DaqBasico}}
+
+\code{DaqBasico\_fase1.slx} y \code{DaqBasico\_fase2.slx}, en las carpetas
+\code{fase1} y \code{fase2} de \code{SIMULINK/DaqSistema}, tienen sólo los
+bloques de la tarjeta, con la disposición de los modelos originales
+(\code{MergedPic}, \code{ReadPicModificado}, \code{WritePicModificado}).
+Los genera \code{herramientas/daq\_sistema/crear\_daq\_basico.m} y se abren
+con \code{abrir\_basico('fase2')} o con el archivo
+\code{Abrir DaqBasico fase2.bat}.
+
+\code{daqPicInicio} entrega la llave a \code{daqPicEscribir} y a
+\code{daqPicLeer}. Una senoidal de 0.5\,V y 0.5\,Hz va a
+\code{daqPicEscribir} y a la primera entrada del Scope \emph{Voltaje y
+posición}; la posición va a la segunda entrada y a un display. Otros dos
+displays muestran errores de comunicación y pasos atrasados. En la fase 2
+se agrega \code{daqPicAdc} con parámetros \code{1650, 1650}, conectado a un
+display de cuatro valores y a un Scope. Todos los valores están escritos en
+los bloques; el modelo no lee variables del workspace. Dura 10\,s y al
+terminar la salida regresa a 0\,V.
+
+\subsection{Modelo \code{DaqCompleto}}
+
+\code{crear\_modelo\_completo.m} genera \code{fase2/DaqCompleto.slx}. Si el
+archivo ya existe lo abre sin reconstruirlo; con
+\code{crear\_modelo\_completo(true)} lo vuelve a crear. El tiempo de paro es
+infinito: la simulación corre hasta que se presiona Stop.
+
+\paragraph{Fuente.} Un Manual Switch llamado \emph{Fuente} elige entre una
+constante de 0\,V, que es el reposo y la posición por omisión, y una
+senoidal de 1\,V y 0.5\,Hz. El interruptor se cambia con doble clic durante
+la simulación, así que puede arrancarse en reposo y habilitar la senoidal
+después de comprobar que el enlace no tiene errores.
+
+\paragraph{Encoder.} La posición de \code{daqPicLeer}, en cuentas, va a un
+display y a una ganancia de $1/2000$ que la convierte a vueltas (500 CPR en
+cuadratura dan 2000 cuentas por vuelta). Dos memorias calculan el máximo y
+el mínimo desde el inicio: cada una es un bloque MinMax cuya segunda
+entrada es su propia salida retrasada un periodo (Unit Delay con condición
+inicial 0),
+\begin{equation*}
+p_{\max}[k] = \max\bigl(p[k],\, p_{\max}[k-1]\bigr), \qquad
+p_{\min}[k] = \min\bigl(p[k],\, p_{\min}[k-1]\bigr),
+\end{equation*}
+y su diferencia es el recorrido. El recorrido sirve para revisar el
+encoder: si al girar el eje varias vueltas no pasa de una cuenta, sólo
+llega uno de los dos canales (B no llega a RB9). La posición se guarda en
+la variable \code{posicion}.
+
+\paragraph{ADS8343 y enlace.} Los cuatro canales van a un display, a la
+variable \code{adc} y, junto con \code{VOUTA} esperado, al Scope
+\emph{ADS8343 [V]}, como en el modelo de prueba. Errores y atrasos tienen su
+display. Al abrir el modelo, la función \code{abrir\_scopes} configura cada
+Scope con una gráfica por entrada, escala automática del eje Y y ventana de
+10\,s; sin ese ajuste el Scope fija Y en $\pm 10$ y la posición, que llega a
+miles de cuentas, sale de la gráfica en cuanto se gira el eje. El parámetro
+\code{ReturnWorkspaceOutputs} en \code{off} hace que \code{posicion} y
+\code{adc} queden como variables del workspace base y no dentro de
+\code{out}.
+
+\subsection{Modelo de trabajo \code{DaqSistema}}
+
+\subsubsection{Organización}
+
+\code{SIMULINK/DaqSistema} contiene tres versiones del mismo modelo, cada
+una en su carpeta. \code{DaqSistema\_fase1.slx}, en \code{fase1}, usa el
+firmware \code{dsPicDaq} y sólo tiene DAC y encoder;
+\code{DaqSistema\_fase2.slx}, en \code{fase2}, usa \code{dsPicDaqFase2} y
+agrega el ADS8343; \code{DaqSistema\_simulado.slx}, en \code{simulado}, no
+usa la tarjeta. Las tres las genera el script \code{crear\_daq\_sistema.m}
+de \code{herramientas/daq\_sistema}. Se abren con
+\code{iniciar('fase2')} (o \code{'fase1'}, \code{'simulado'}) o con los
+archivos \code{.bat} de la carpeta. \code{iniciar} cierra cualquier otro
+\code{DaqSistema} abierto, quita de la ruta de MATLAB las carpetas de las
+otras fases, carga los parámetros, compila los bloques con
+\code{compilar\_daq} si faltan, cambia la carpeta actual a la de la fase y
+abre el modelo ejecutando un \emph{Update Diagram}, que verifica el modelo
+sin usar la tarjeta. \code{compilar\_daq} usa los fuentes de
+\code{SIMULINK/DaqPic}, sin duplicarlos.
+
+El nivel superior tiene seis subsistemas conectados como en la
+figura~\ref{fig:sistema}. Cada subsistema publica sus salidas con
+etiquetas Goto globales (\code{r}, \code{u}, \code{hab}, \code{pos},
+\code{y}, \code{vel}, \code{errores}, \code{atrasos}, \code{adc},
+\code{vouta}, \code{error\_ch1}); debajo del lazo, los displays, los Scopes
+y el registro las toman con bloques From, sin agregar líneas al lazo de
+control.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  b/.style={draw=black!75, semithick, fill=white, align=center,
+            minimum height=1.0cm, minimum width=1.8cm}]
+  \node[b] (ref) at (0,0) {Referencia};
+  \node[b] (ctl) at (2.9,0) {Controlador};
+  \node[b] (seg) at (5.8,0) {Seguridad};
+  \node[b, fill=black!7] (tar) at (8.7,0) {Tarjeta};
+  \node[b] (med) at (11.6,0) {Medición};
+  \node[b] (an) at (11.6,-2.3) {ADC};
+  \draw[sig] (ref) -- node[above] {$w$} (ctl);
+  \draw[sig] (ctl) -- node[above] {$u_{\text{cmd}}$} (seg);
+  \draw[sig] (seg) -- node[above] {$u$} (tar);
+  \draw[sig] (tar) -- node[above] {pos} (med);
+  \draw[sig] (med.north) -- (11.6,1.4) -- node[above, pos=0.2] {$y$, vel} (2.9,1.4) -- (ctl.north);
+  \draw[sig] (8.7,0.5) -- (8.7,0.9) -- node[above] {pos} (5.8,0.9) -- (seg.north);
+  \draw[semithick] (tar.south) -- (8.7,-1.0);
+  \draw[sig] (8.7,-1.0) -- node[above, pos=0.6] {adc (CH0)} (0,-1.0) -- (ref.south);
+  \draw[sig] (8.7,-1.0) |- ($(an.west)+(0,0.2)$);
+  \fill (8.7,-1.0) circle (1.4pt);
+  \node[right] at (8.7,-1.6) {adc};
+  \draw[sig] (5.8,-0.5) |- node[pos=0.75, below] {$u$} ($(an.west)+(0,-0.2)$);
+\end{tikzpicture}
+\caption{Nivel superior de \code{DaqSistema\_fase2}. En la fase 1 no
+existen la salida \code{adc} ni el subsistema ADC.}
+\label{fig:sistema}
+\end{figure}
+
+\subsubsection{Parámetros}
+
+Todos los bloques leen la estructura \code{daq}, que define
+\code{parametros\_daq.m}. \code{iniciar} ejecuta ese script en el workspace
+base, y la función de inicio del modelo (\code{InitFcn}) lo vuelve a
+ejecutar si \code{daq} no existe. Para cambiar un valor se edita el script
+y se ejecuta, o se asigna en la ventana de comandos (por ejemplo
+\code{daq.pos.P = 0.5;}). Con la simulación corriendo, Ctrl+D (\emph{Update
+Diagram}) aplica los parámetros ajustables: ganancias, referencia, modo y
+habilitación. El periodo y los parámetros de los bloques de la tarjeta se
+leen sólo al iniciar. La tabla~\ref{tab:daq} lista los campos principales.
+
+\begin{table}[H]
+\centering
 \small
-\begin{tabular}{@{}lll@{}}
+\begin{tabularx}{\textwidth}{@{}llX@{}}
 \toprule
-Fase & \code{DAQ\_BLOQUES\_MAGIA} & Firmware esperado \\
+Campo & Por omisión & Significado \\
 \midrule
-1 & \code{0x44415150} (\code{"DAQP"}) & \code{dsPicDaq} \\
-2 & \code{0x44415132} (\code{"DAQ2"}) & \code{dsPicDaqFase2} \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-Un bloque de una fase rechaza la llave de un \code{daqPicInicio} de la
-otra. Si el firmware no corresponde, \code{daqPicInicio} avisa al iniciar
-que el dsPIC no respondió con el protocolo esperado; el mensaje nombra el
-firmware correcto (\code{DAQ\_FIRMWARE}).
-
-En la fase 2 \code{daqPicInicio} guarda en el estado los cuatro códigos de
-la última respuesta válida (\code{e->comun.adc}, en 0 antes de la primera).
-
-\subsection{Bloque \code{daqPicAdc}}
-
-\begin{center}
-\small
-\begin{tabularx}{\textwidth}{@{}lX@{}}
-\toprule
-Entrada & Llave de \code{daqPicInicio} o \code{initializePic} (fase 2). \\
-Salida & Vector de 4 elementos: CH0 a CH3 en V contra GND, de 0 a 3.3\,V. \\
-Parámetros & VREF y COM en mV, los medidos en el nodo del divisor (1650 y
-  1650 si no se han medido). VREF se acepta entre 100 y 3300\,mV y COM entre
-  0 y 3300\,mV; fuera de ese intervalo el valor probablemente está en V. \\
-Periodo & Heredado. \\
+\code{Ts}, \code{tiempo\_real} & 0.001, 1 & Periodo [s]; sincronizar con el
+  reloj de la PC. \\
+\code{tf}, \code{tf\_sim} & \code{inf}, 10 & Duración con tarjeta y
+  simulada [s]. \\
+\code{cuentas\_por\_vuelta} & 2000 & 500 CPR $\times$ 4. \\
+\code{cuentas\_por\_unidad} & 2000 & Cuentas por unidad de $y$ (vueltas;
+  $2000/360$ para grados). \\
+\code{vel\_fc} & 20 & Corte del filtro de velocidad [Hz]. \\
+\code{modo} & 1 & 1 lazo abierto, 2 PID de posición, 3 PI de velocidad. \\
+\code{ref.forma} & 1 & 1 cero, 2 escalón, 3 senoidal, 4 cuadrada,
+  5 triangular, 6 potenciómetro en CH0. \\
+\code{ref.frecuencia}, \code{ref.retardo} & 0.5, 1 & [Hz]; instante del
+  escalón [s]. \\
+\code{abierto.amplitud} & 1 & [V] \\
+\code{pos.amplitud} & 0.5 & [vueltas] \\
+\code{vel.amplitud} & 60 & [rpm] \\
+\code{pos.P}, \code{I}, \code{D}, \code{N} & 2, 0, 0, 100 & PID de posición
+  [V/vuelta]; $N$ en rad/s. \\
+\code{vel.P}, \code{vel.I} & 0.01, 0.05 & PI de velocidad [V/rpm]. \\
+\code{habilitar} & 1 & 0 deja la salida en 0\,V. \\
+\code{vmax} & 2.5 & Límite del voltaje enviado [V]. \\
+\code{limite\_vueltas} & \code{inf} & Recorrido máximo antes de apagar la
+  salida. \\
+\code{max\_errores} & 1000 & Errores de comunicación que detienen la
+  simulación. \\
+\code{dac\_vref} & 3.3 & VREFH del DAC8554 [V]. \\
+\code{adc.vref\_mv}, \code{adc.com\_mv} & 1650, 1650 & Nodo del divisor
+  [mV]. \\
+\code{sim.K}, \code{sim.tau}, \code{sim.ch0} & 2, 0.05, 1.65 & Motor
+  simulado [vueltas/s/V], [s]; CH0 simulado [V]. \\
 \bottomrule
 \end{tabularx}
-\end{center}
+\caption{Campos principales de la estructura \code{daq}.}
+\label{tab:daq}
+\end{table}
 
-Igual que \code{daqPicLeer}, no usa el FT2232H: convierte con
-\code{daq\_adc\_a\_mv()} los códigos que \code{daqPicInicio} recibió en la
-transferencia del paso anterior. Los canales tienen por lo tanto el mismo
-retardo que la posición del encoder. Si se compila sin \code{DAQ\_FASE2} el
-archivo produce un error de compilación con la instrucción correcta.
+Los valores por omisión, modo 1 con forma 1, dejan la salida en 0\,V.
+\code{iniciar} imprime un aviso en rojo si al abrir el modelo la referencia
+no es cero.
 
-\subsection{Modelo de prueba}
+\subsubsection{Referencia}
 
-\begin{lstlisting}[language=Matlab]
->> crear_modelo_fase2   % pasa a fase2, genera y abre DaqPicFase2Prueba.slx
-\end{lstlisting}
+El subsistema Referencia entrega una forma normalizada $w \in [-1, 1]$. Un
+Multiport Switch controlado por \code{daq.ref.forma} elige entre seis
+señales. La forma 1 es la constante 0. La forma 2 es un escalón de 0 a 1 en
+$t = $ \code{daq.ref.retardo}. La forma 3 es $\sin(2\pi f t)$ con
+$f = $ \code{daq.ref.frecuencia}. Las formas 4 y 5 se obtienen de la misma
+senoidal:
+\begin{equation*}
+w_{\text{cuadrada}} = \operatorname{sgn}\bigl(\sin 2\pi f t\bigr), \qquad
+w_{\text{triangular}} = \frac{2}{\pi}\,\arcsin\bigl(\sin 2\pi f t\bigr).
+\end{equation*}
+Antes del arcoseno la senoidal pasa por una saturación en $\pm 1$, porque
+por redondeo puede exceder 1 y \code{asin} fuera de $[-1, 1]$ genera un
+aviso. La forma 6, sólo en la fase 2, toma CH0 del ADS8343 como
+potenciómetro:
+\begin{equation*}
+w_{\text{CH0}} = \operatorname{sat}_{[-1,1]}
+  \frac{V_{\text{CH0}} - c}{m},
+\end{equation*}
+con $c = $ \code{daq.ref.ch0\_centro} $= 1.65$\,V y
+$m = $ \code{daq.ref.ch0\_media} $= 1.65$\,V, de modo que 0, 1.65 y 3.3\,V en
+CH0 dan $-1$, 0 y 1. Los canales CH1 a CH3 terminan en bloques Terminator
+dentro del subsistema.
 
-\code{DaqPicFase2Prueba.slx} aplica durante 10\,s una senoidal de 1\,V y
-0.5\,Hz. Con \code{VOUTA} unida a CH1, el Scope \emph{ADS8343 [V]} muestra
-CH1 sobre la curva \emph{VOUTA esperado}, de 0.99 a 2.31\,V, y los canales
-en GND en 0\,V. \code{Errores} y \code{Atrasos} deben quedar en 0. Los
-canales quedan en la variable \code{adc} del workspace. La senoidal habilita
-la salida: el motor y la etapa de potencia deben estar desconectados.
+\subsubsection{Controlador}
+
+Cada modo tiene su propia referencia, calculada de $w$ con una ganancia y
+un desplazamiento:
+\begin{equation*}
+r_{\text{modo}} = d_{\text{modo}} + A_{\text{modo}}\,w ,
+\end{equation*}
+donde $A$ y $d$ son \code{daq.<modo>.amplitud} y
+\code{daq.<modo>.desplazamiento}, con \code{<modo>} igual a
+\code{abierto}, \code{pos} o \code{vel}. En lazo abierto el voltaje es la
+propia referencia, $u_{\text{cmd}} = r_{\text{abierto}}$ en V. En el modo 2
+el error $e = r_{\text{pos}} - y$, en vueltas, entra a un bloque Discrete
+PID Controller en forma paralela con integrador de Euler hacia adelante y
+filtro de la derivada de Euler hacia atrás:
+\begin{equation*}
+C_{\text{pos}}(z) = P + I\,\frac{T_s}{z-1}
+  + D\,\frac{N}{1 + N\,T_s\,\dfrac{z}{z-1}} .
+\end{equation*}
+En el modo 3 el error es $r_{\text{vel}} - \text{vel}$, en rpm, y el
+controlador es PI con la misma discretización. Ambos limitan su salida a
+$\pm\min(\text{\code{vmax}}, 2.5)$\,V y usan anti-windup por sujeción
+(\emph{clamping}): el integrador deja de acumular mientras la salida está
+saturada y el error tiene el signo que la saturaría más. Dos Multiport
+Switch controlados por \code{daq.modo} eligen la referencia que se publica
+como $r$ y el voltaje $u_{\text{cmd}}$ que pasa a Seguridad. Los tres
+controladores calculan en todos los pasos; el modo sólo decide cuál salida
+se usa.
+
+\subsubsection{Seguridad}
+
+Seguridad aplica tres condiciones al voltaje antes de enviarlo:
+\begin{equation*}
+u[k] = \operatorname{sat}_{\pm v}\bigl(u_{\text{cmd}}[k]\bigr)\cdot h \cdot
+  e[k], \qquad
+e[k] = e[k-1]\cdot
+  \Bigl[\,\frac{|p[k]|}{2000} \le L\,\Bigr], \qquad e[-1] = 1,
+\end{equation*}
+con $v = \min(\text{\code{vmax}}, 2.5)$, $h = $ \code{daq.habilitar}, $p$ la
+posición en cuentas y $L = $ \code{daq.limite\_vueltas}. El término $e$ es
+un enclavamiento: un producto realimentado a través de un Unit Delay con
+condición inicial 1. En cuanto la posición sale del recorrido permitido,
+$e$ pasa a 0 y se queda en 0 hasta el final de la simulación, aunque el eje
+regrese. La salida \code{habilitada} vale $h \cdot e$ y se registra. Fuera
+del lazo, un bloque Compare To Constant y un Stop Simulation detienen la
+simulación si los errores de comunicación acumulados pasan de
+\code{daq.max\_errores}.
+
+\subsubsection{Tarjeta}
+
+En las versiones con hardware el subsistema Tarjeta contiene
+\code{daqPicInicio} con parámetros \code{daq.Ts, daq.tiempo\_real},
+\code{daqPicEscribir}, \code{daqPicLeer} y, en la fase 2, \code{daqPicAdc}
+con parámetros \code{daq.adc.vref\_mv, daq.adc.com\_mv}. Sus salidas son la
+posición, los errores, los atrasos y, en la fase 2, el vector de los cuatro
+canales.
+
+\subsubsection{Medición}
+
+La posición en la unidad de $y$ es $y = p\,/$\code{cuentas\_por\_unidad}.
+La velocidad se calcula por diferencia de cuentas entre periodos,
+convertida a rpm y filtrada con un pasabajas de primer orden:
+\begin{equation*}
+\text{vel}_{\text{bruta}}[k] = \frac{60}{T_s \cdot 2000}\,
+  \bigl(p[k] - p[k-1]\bigr), \qquad
+\frac{\text{vel}(z)}{\text{vel}_{\text{bruta}}(z)} = \frac{1-a}{z-a},
+\quad a = e^{-2\pi f_c T_s}.
+\end{equation*}
+Con $T_s = 1$\,ms una cuenta por periodo equivale a 30\,rpm, por lo que la
+velocidad sin filtrar es muy escalonada; el filtro de $f_c = 20$\,Hz la
+suaviza a cambio de un retardo de unos $1/(2\pi f_c) \approx 8$\,ms.
+
+\subsubsection{ADC}
+
+El subsistema ADC, sólo en la fase 2, calcula el \code{VOUTA} esperado a
+partir del voltaje enviado y lo retrasa dos periodos para alinearlo con la
+medición del convertidor:
+\begin{equation*}
+\text{vouta}[k] = \frac{\text{\code{dac\_vref}}}{5}\,\bigl(u[k-2] + 2.5\bigr),
+\qquad
+\text{error\_ch1}[k] = V_{\text{CH1}}[k] - \text{vouta}[k].
+\end{equation*}
+Con \code{VOUTA} unida a CH1, \code{error\_ch1} mide en línea el error de
+toda la cadena PC--DAC--ADC--PC y debe quedar en unos pocos mV.
+
+\subsubsection{Diagnóstico y registro}
+
+Debajo del lazo hay displays para la referencia, el voltaje enviado, la
+habilitación, la posición en cuentas y en la unidad de $y$, la velocidad,
+los errores y los atrasos, y en la fase 2 para \code{VOUTA} esperado,
+\code{error\_ch1} y los cuatro canales. El Scope \emph{Control} muestra
+$r$, $y$, la velocidad y $u$ en cuatro gráficas; el Scope \emph{Enlace},
+errores y atrasos; el Scope \emph{ADS8343}, \code{VOUTA} esperado y los
+canales.
+
+Un Mux reúne el tiempo de un Digital Clock y todas las señales
+publicadas en un vector que un To Workspace guarda como matriz en la
+variable \code{registro}, con a lo más \code{daq.registro\_max} filas
+(600\,000, diez minutos a 1\,kHz). La tabla~\ref{tab:registro} da el
+significado de cada columna; \code{columnas\_daq.m} devuelve los nombres y
+\code{tabla\_daq} convierte la matriz en una estructura con campos
+\code{d.t}, \code{d.u}, \code{d.ch1}, etcétera.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}cl|cl|cl@{}}
+\toprule
+Col. & Señal & Col. & Señal & Col. & Señal \\
+\midrule
+1 & $t$ [s] & 6 & vel [rpm] & 10 & vouta esperado [V] \\
+2 & $r$ & 7 & errores & 11 & CH0 [V] \\
+3 & $u$ enviado [V] & 8 & atrasos & 12 & CH1 [V] \\
+4 & $y$ & 9 & habilitada & 13 & CH2 [V] \\
+5 & posición [cuentas] & & & 14 & CH3 [V] \\
+\bottomrule
+\end{tabular}
+\caption{Columnas de \code{registro}. Las columnas 10 a 14 sólo existen en
+la fase 2 y en el modelo simulado.}
+\label{tab:registro}
+\end{table}
+
+\subsubsection{Versión simulada}
+
+En \code{DaqSistema\_simulado} el subsistema Tarjeta conserva los puertos
+de la fase 2, pero contiene un modelo del motor de CD en lugar de los
+bloques S-Function. La velocidad en vueltas/s sigue a un sistema de primer
+orden $K/(\tau s + 1)$ discretizado con retención de orden cero,
+\begin{equation*}
+\frac{\omega(z)}{u(z)} = \frac{K\,(1 - a)}{z - a}, \qquad a = e^{-T_s/\tau},
+\end{equation*}
+seguido de un integrador de Euler hacia adelante que da el ángulo en
+vueltas, una ganancia de 2000 y un redondeo que reproducen el encoder, y un
+retardo de un periodo. El integrador de Euler hacia adelante aporta otro
+periodo, así que la posición simulada tiene el mismo retardo de dos
+periodos que la tarjeta y el lazo cerrado se comporta igual en cuanto a
+causalidad. Errores y atrasos son constantes 0. Los canales del ADC se
+simulan como CH0 fijo en \code{daq.sim.ch0}, CH1 igual al \code{VOUTA} del
+voltaje enviado retrasado dos periodos (como si \code{VOUTA} estuviera unida
+a CH1) y CH2 y CH3 en 0\,V. Esta versión dura \code{daq.tf\_sim} segundos y
+no corre en tiempo real; sirve para revisar el modelo y probar ganancias
+sin hardware.
+
+\subsubsection{Scripts de análisis}
+
+Después de cada corrida, \code{guardar\_daq} guarda \code{registro}, la
+estructura \code{daq} y los nombres de las columnas en
+\code{resultados/DaqSistema\_<fecha>.mat}, con una figura en \code{.png}, e
+imprime un resumen: duración, errores, atrasos, rango de posición y
+velocidad y, si hay ADC, la media de cada canal. \code{guardar\_daq('etiqueta')}
+agrega la etiqueta al nombre y \code{graficar\_daq} grafica el registro
+actual o un \code{.mat}.
+
+\code{identificar\_motor} estima los parámetros del modelo simulado a partir
+de un escalón en lazo abierto (modo 1, forma 2). Localiza el escalón en $u$,
+toma la velocidad media antes del escalón $v_0$ y la del último cuarto de la
+ventana $v_{ss}$, y calcula
+\begin{equation*}
+K = \frac{v_{ss} - v_0}{\Delta u}, \qquad
+\tau = t_{63} - t_{\text{escalón}} - \frac{1}{2\pi f_c} - 2T_s ,
+\end{equation*}
+donde $t_{63}$ es el instante en que la velocidad alcanza
+$v_0 + 0.632\,(v_{ss} - v_0)$. A la constante de tiempo medida se le restan
+el retardo del filtro de velocidad y los dos periodos del enlace. $K$ se
+imprime en rpm/V y en vueltas/s por V, la unidad de \code{daq.sim.K}.
+
+\code{calibrar\_adc} calcula VREF y COM a partir de una corrida en lazo
+abierto con senoidal o triangular de al menos 1\,V y \code{VOUTA} unida a
+CH1. Ajusta por mínimos cuadrados la recta
+$V_{\text{CH1}} = g\,\text{vouta} + o$ sobre las muestras con la salida
+habilitada (sin las cinco primeras). Si \code{daqPicAdc} usó
+$V_{\text{REF}}$ y COM, los valores que harían $g = 1$ y $o = 0$ son
+\begin{equation*}
+V_{\text{REF}}' = \frac{V_{\text{REF}}}{g}, \qquad
+\text{COM}' = \frac{\text{COM} - 1000\,o}{g}\quad[\text{mV}].
+\end{equation*}
+El cálculo supone que \code{daq.dac\_vref} es exacto, así que antes de
+calibrar se mide VTG con el multímetro y se escribe en ese campo. El script
+imprime $g$, $o$, el residuo rms y la instrucción para aplicar los valores.
 
 \subsection{Arnés en Linux}
 
 El arnés de \code{herramientas/arnes\_simulink} ejecuta las S-Functions
-fuera de MATLAB. Para la fase 2:
+fuera de MATLAB, con una implementación mínima de \code{simstruc.h}. Para la
+fase 2:
 \begin{lstlisting}
 make -C herramientas/arnes_simulink correr-fase2       # con la tarjeta
 herramientas/arnes_simulink/arnes_fase2 -sin-tarjeta   # sin la tarjeta
 \end{lstlisting}
+Sin la tarjeta sólo se prueba \code{daqPicAdc}, contra un estado armado a
+mano (tabla~\ref{tab:arnes}).
 
-Sin la tarjeta sólo se prueba \code{daqPicAdc}:
-
-\begin{center}
+\begin{table}[H]
+\centering
 \small
 \begin{tabularx}{\textwidth}{@{}Xl@{}}
 \toprule
@@ -1003,12 +1456,15 @@ Códigos $-32768$, 0, 32\,767, $-16384$ (VREF $=$ COM $=1650$) &
 Mismos códigos con VREF $=1600$, COM $=1700$ & CH0 $=0.1$\,V, CH1 $=1.7$\,V \\
 \bottomrule
 \end{tabularx}
-\end{center}
+\caption{Pruebas de \code{daqPicAdc} sin tarjeta.}
+\label{tab:arnes}
+\end{table}
 
 Con la tarjeta y \code{dsPicDaqFase2.hex}, el arnés corre además las
-pruebas de la fase 1 sobre la trama de 16 bytes y verifica que
-\code{daqPicAdc} acepte la llave de \code{daqPicInicio} y que los cuatro
+pruebas de los bloques de tres partes sobre la trama de 16 bytes y verifica
+que \code{daqPicAdc} acepte la llave de \code{daqPicInicio} y que los cuatro
 canales queden en $[0, 3.3]$\,V.
+
 
 % ===========================================================================
 \section{Procedimiento de prueba}
@@ -1019,44 +1475,44 @@ las tarjetas) más el ADS8343 con las conexiones de la
 tabla~\ref{tab:terminales} y el divisor de la figura~\ref{fig:ref}. El
 procedimiento completo está en \code{PRUEBAS.md}, sección 5.
 
-\begin{enumerate}
-\item \textbf{Firmware.} Compilar y cargar:
+\paragraph{Paso 1: firmware.} Se compila y se carga el firmware, y se
+compilan los programas de prueba:
 \begin{lstlisting}
 MPLAB/dsPicDaq.X/compilar.sh fase2
 cp MPLAB/dsPicDaqFase2.hex /run/media/$USER/CURIOSITY/
 make -C herramientas/prueba_enlace
 \end{lstlisting}
 
-\item \textbf{El enlace sigue sano.} Con CH0 a CH3 en GND:
+\paragraph{Paso 2: el enlace sigue sano.} Con CH0 a CH3 en GND:
 \begin{lstlisting}
 prueba_enlace_fase2 -n 20000 -periodo 1000
 \end{lstlisting}
-  Debe terminar con \code{Resultado: SIN ERRORES} y los cuatro canales cerca
-  de 0\,mV.
+La prueba debe terminar con \code{Resultado: SIN ERRORES} y los cuatro
+canales cerca de 0\,mV.
 
-\item \textbf{El ADC mide.} Medir el nodo del divisor con el multímetro y
-  pasar el valor. Mover CH0 de GND a 3.3\,V durante la prueba:
+\paragraph{Paso 3: el ADC mide.} Se mide el nodo del divisor con el
+multímetro y se pasa el valor al programa. Durante la prueba se mueve CH0
+de GND a 3.3\,V:
 \begin{lstlisting}
 prueba_enlace_fase2 -n 30000 -periodo 1000 -vref 1648 -com 1648
 \end{lstlisting}
-  CH0 pasa de cerca de 0 a cerca de 3300\,mV; los demás canales no se
-  mueven.
+CH0 debe pasar de cerca de 0 a cerca de 3300\,mV sin que los demás canales
+se muevan.
 
-\item \textbf{Lazo PC--DAC--ADC--PC.} Unir \code{VOUTA} (terminal 1 del
-  DAC8554) con CH1 (terminal 3 del ADS8343). Desconectar el motor y la
-  etapa de potencia.
+\paragraph{Paso 4: lazo PC--DAC--ADC--PC.} Se une \code{VOUTA} (terminal 1
+del DAC8554) con CH1 (terminal 3 del ADS8343) y se desconectan el motor y
+la etapa de potencia.
 \begin{lstlisting}
 prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje 0
 prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje -2
 prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje 1
 \end{lstlisting}
-  CH1 debe coincidir con el multímetro en \code{VOUTA}: 1650, 330 y
-  2310\,mV. Con \code{-salida} (rampa de $\pm 1$\,V) CH1 recorre de 990 a
-  2310\,mV.
-\end{enumerate}
+CH1 debe coincidir con el multímetro en \code{VOUTA}: 1650, 330 y
+2310\,mV. Con \code{-salida} (rampa de $\pm 1$\,V) CH1 recorre de 990 a
+2310\,mV.
 
 Los pasos 2 a 4 pueden hacerse también desde \code{visor\_enlace\_fase2} o
-\code{panel\_fase2}, y en Simulink con \code{DaqPicFase2Prueba.slx}.
+\code{panel\_fase2}, y en Simulink con \code{DaqPicFase2Prueba}, \code{DaqCompleto} o \code{DaqSistema\_fase2}.
 
 \subsection{Diagnóstico}
 
@@ -1099,25 +1555,28 @@ correr en cualquier momento. En \code{resultados/} no hay todavía registros
 de la fase 2; el último estado del ADS8343 en la tarjeta documentado en
 \code{informe.tex} es el del 27 de noviembre (prueba aislada, DOUT ya
 responde a \code{CS}, BUSY en alta impedancia y los cuatro canales en
-\code{0x0000}).
+\code{0x0000}). Los modelos \code{DaqCompleto}, \code{DaqBasico} y
+\code{DaqSistema} están en el árbol de trabajo y todavía no tienen
+commit.
 
-Pendientes:
-\begin{enumerate}
-\item Ejecutar los pasos 2 a 4 de la sección~\ref{sec:procedimiento} con el
-  divisor armado y guardar los registros en
-  \code{resultados/AAAA-MM-DD\_fase2/} con su reporte.
-\item Medir el nodo del divisor y usar ese valor en \code{-vref}, \code{-com}
-  y en los parámetros de \code{daqPicAdc}.
-\item El divisor con capacitor basta para un barrido cada 200\us con la
-  carga de este montaje. Si se aumenta la frecuencia de conversión, la
-  referencia debe pasar por un seguidor con amplificador operacional o
-  sustituirse por una referencia de voltaje dedicada.
-\item \code{daqPic}, el bloque único, no tiene versión de la fase 2. Los
-  modelos de la fase 2 deben usar los tres bloques más \code{daqPicAdc}.
-\item Las dos fases siguen separadas por una opción de compilación. Cuando
-  la fase 2 quede validada en la tarjeta conviene decidir si sustituye a la
-  fase 1 y retirar la macro.
-\end{enumerate}
+Falta ejecutar los pasos 2 a 4 de la sección~\ref{sec:procedimiento} con el
+divisor armado, guardar los registros en
+\code{resultados/AAAA-MM-DD\_fase2/} con su reporte y medir el nodo del
+divisor para usar ese valor en \code{-vref}, \code{-com}, en los parámetros
+de \code{daqPicAdc} y en \code{daq.adc}; con \code{DaqSistema\_fase2} y
+\code{calibrar\_adc} el valor puede refinarse a partir de la propia
+medición.
+
+El divisor con capacitor basta para un barrido cada 200\us con la carga de
+este montaje. Si se aumenta la frecuencia de conversión, la referencia debe
+pasar por un seguidor con amplificador operacional o sustituirse por una
+referencia de voltaje dedicada.
+
+\code{daqPic}, el bloque único, no tiene versión de la fase 2; los modelos
+de la fase 2 usan los tres bloques más \code{daqPicAdc}. Las dos fases
+siguen separadas por una opción de compilación, y cuando la fase 2 quede
+validada en la tarjeta conviene decidir si sustituye a la fase 1 y retirar
+la macro.
 
 % ===========================================================================
 \appendix
@@ -1161,6 +1620,12 @@ Archivo & Cambio \\
   el firmware de la fase. \\
 \code{SIMULINK/DaqPic/compilar.m} & \code{compilar('fase2')}. \\
 \code{SIMULINK/DaqPic/crear\_modelo\_fase2.m} & Nuevo. \\
+\code{SIMULINK/DaqPic/crear\_modelo\_completo.m} & Nuevo (sin commit). \\
+\code{SIMULINK/DaqSistema/} & Nuevo (sin commit): \code{DaqBasico},
+  \code{DaqSistema}, \code{iniciar}, \code{parametros\_daq} y scripts de
+  análisis. \\
+\code{herramientas/daq\_sistema/} & Nuevo (sin commit): generadores de
+  \code{DaqBasico} y \code{DaqSistema}. \\
 \code{MPLAB/Melody Example}\newline \code{ADCC\_Examples\_Original.X} & Prueba aislada. \\
 \code{README.md}, \code{PRUEBAS.md}, \code{docs/informe.tex},
 \code{docs/arquitectura.tex} & Documentación de la fase 2 y del reposo. \\

@@ -1,0 +1,1171 @@
+\documentclass[11pt]{article}
+\usepackage[spanish,es-tabla,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xspace}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{circuitikz}
+\usetikzlibrary{arrows.meta, positioning, calc, decorations.pathreplacing, babel}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt, topsep=4pt}
+
+\lstset{
+  basicstyle=\footnotesize\ttfamily,
+  keywordstyle=\bfseries,
+  commentstyle=\itshape\color{black!60},
+  columns=fullflexible,
+  keepspaces=true,
+  frame=lines,
+  framerule=0.3pt,
+  aboveskip=6pt,
+  belowskip=6pt,
+  xleftmargin=4pt,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ñ}{{\~n}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ó}{{\'O}}1 {µ}{{$\mu$}}1
+           {±}{{$\pm$}}1 {→}{{$\rightarrow$}}1,
+}
+
+\tikzset{
+  box/.style    = {draw=black!75, semithick, rounded corners=1.5pt, align=center,
+                   minimum height=1.1cm, minimum width=2.6cm, font=\footnotesize,
+                   fill=white},
+  shade/.style  = {box, fill=black!7},
+  sig/.style    = {-{Stealth[length=2mm]}, semithick},
+  cell/.style   = {draw=black!75, minimum height=0.55cm, minimum width=1.1cm,
+                   font=\scriptsize\ttfamily, inner sep=1pt, anchor=south west},
+  bit/.style    = {draw=black!75, minimum height=0.5cm, minimum width=0.45cm,
+                   font=\tiny\ttfamily, inner sep=0pt, anchor=south west},
+  lab/.style    = {font=\scriptsize, midway, above},
+  note/.style   = {font=\scriptsize\itshape, align=center},
+  rowlab/.style = {font=\footnotesize, anchor=east},
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\us}{\,$\mu$s\xspace}
+
+\title{Fase 2 del DAQ-SPI: entrada analógica con el ADS8343\\[2pt]
+       \large Guía técnica de los cambios en firmware, protocolo,\\
+       herramientas de prueba y bloques de Simulink}
+\author{Haniel Ulises\\Servicio social}
+\date{15 de diciembre de 2026}
+
+\begin{document}
+\emergencystretch=3em
+\maketitle
+
+\tableofcontents
+\newpage
+
+% ===========================================================================
+\section{Alcance}
+
+La fase 1 del DAQ-SPI dejó en operación un enlace full-duplex entre la PC
+(FT2232H) y el dsPIC33CK64MC105: una trama de 8 bytes por paso de
+simulación, que lleva el código del DAC8554 hacia el dsPIC y regresa la
+posición del encoder. La fase 2 agrega al mismo enlace las cuatro entradas
+analógicas de un ADS8343, convertidor de 16 bits de Texas Instruments.
+
+Este documento describe los cambios de la fase 2 en el orden en que
+intervienen en una medición: el convertidor y su conexión al bus SPI2, el
+firmware que lo lee, la trama que transporta los códigos, y los programas de
+la PC que los convierten a voltaje. Las secciones finales dan el
+procedimiento de prueba y el estado del trabajo.
+
+Los cambios están en tres commits de la rama \code{main}:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Commit & Contenido \\
+\midrule
+\code{0c082cf} & Prueba aislada del ADS8343: proyecto Melody, \code{CS} en
+  RB10, resultados por UART1. \\
+\code{598ad1e} & Firmware \code{dsPicDaqFase2}, trama de 16 bytes,
+  \code{prueba\_enlace\_fase2}, \code{visor\_enlace\_fase2},
+  \code{panel\_fase2}; nivel de reposo del DAC a medio rango. \\
+\code{c0b8fdc} & Reporte PDF de la trama de 16 bytes, bloque
+  \code{daqPicAdc}, \code{compilar('fase2')}, modelo de prueba, arnés de
+  la fase 2 y ejecutable de Windows. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% ===========================================================================
+\section{Organización en dos versiones}
+\label{sec:versiones}
+
+La fase 2 no sustituye a la fase 1. Ambas se generan del mismo código
+fuente y se separan con la macro \code{DAQ\_FASE2}: sin ella todo se compila
+como en la fase 1; con ella la trama crece a 16 bytes y se incluye el código
+del ADC. La tabla~\ref{tab:versiones} lista los productos de cada versión.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+ & Fase 1 & Fase 2 (\code{-DDAQ\_FASE2}) \\
+\midrule
+Firmware & \code{MPLAB/dsPicDaq.hex} & \code{MPLAB/dsPicDaqFase2.hex} \\
+Compilación & \code{compilar.sh} & \code{compilar.sh fase2} \\
+Trama & 8 bytes & 16 bytes \\
+Prueba del enlace & \code{prueba\_enlace} & \code{prueba\_enlace\_fase2}
+  (también \code{.exe}) \\
+Visor ImGui & \code{visor\_enlace} (\code{make}) & \code{visor\_enlace\_fase2}
+  (\code{make fase2}) \\
+Panel de prueba & --- & \code{panel\_fase2} \\
+Reporte PDF & \code{reporte.py} & \code{reporte.py} (detecta la longitud) \\
+Simulink & \code{compilar}, carpeta \code{DaqPic} &
+  \code{compilar('fase2')}, carpeta \code{DaqPic/fase2}, más \code{daqPicAdc} \\
+\bottomrule
+\end{tabularx}
+\caption{Productos de cada versión.}
+\label{tab:versiones}
+\end{table}
+
+Los dos lados del enlace deben compilarse con la misma opción. La longitud
+de la trama es una constante de compilación en ambos extremos
+(\code{DAQ\_TRAMA\_LEN}); un firmware de 8 bytes que recibe 16 detecta un
+error de longitud y no responde con una trama válida, y al revés. Los
+programas de prueba informan entonces que el dsPIC no respondió. En
+Simulink los bloques de las dos fases tienen el mismo nombre; la sección
+\ref{sec:simulink} explica cómo se evita mezclarlos.
+
+% ===========================================================================
+\section{El convertidor ADS8343}
+\label{sec:ads8343}
+
+\subsection{Características que intervienen}
+
+El ADS8343 es un convertidor de aproximaciones sucesivas de 16 bits con
+cuatro entradas y una interfaz serie síncrona (DCLK, DIN, DOUT, \code{CS}).
+Se usa en modo de una sola terminal: cada canal se mide contra la terminal
+COM, en el intervalo
+\begin{equation}
+\text{COM} - V_{\text{REF}} \;\le\; V_{\text{CH}} \;\le\;
+\text{COM} + V_{\text{REF}} .
+\end{equation}
+La hoja de datos (SBAS183C) limita $V_{\text{REF}}$ a $V_{CC}/2$. Con
+$V_{CC} = 3.3$\,V y $\text{COM} = V_{\text{REF}} = 1.65$\,V, cada canal
+cubre de 0 a 3.3\,V contra GND.
+
+El resultado es un entero de 16 bits en complemento a dos. La conversión a
+voltaje es
+\begin{equation}
+V_{\text{CH}} = \text{COM} + \frac{\text{código}}{32768}\,V_{\text{REF}},
+\label{eq:adc}
+\end{equation}
+de modo que $-32768$ (\code{0x8000}) corresponde a 0\,V, 0 a 1.65\,V y
+32\,767 (\code{0x7FFF}) a 3.3\,V. La resolución es
+$V_{\text{REF}}/32768 \approx 50\,\mu$V por cuenta. En el código de la PC la
+ecuación~\eqref{eq:adc} es \code{daq\_adc\_a\_mv()}.
+
+\subsection{Byte de control}
+
+Cada conversión empieza con un byte de control por DIN:
+
+\begin{center}
+\begin{tikzpicture}
+  \foreach \n [count=\i from 0] in {S, A2, A1, A0, ---, SGL/DIF, PD1, PD0}
+    \node[cell, minimum width=1.4cm] at (1.4*\i, 0) {\n};
+  \foreach \i in {0,...,7}
+    \node[font=\scriptsize] at (1.4*\i+0.7, 0.8) {bit \the\numexpr7-\i\relax};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+\item S $=1$ marca el inicio.
+\item A2--A0 eligen el canal. La asignación no es binaria; se toma de la
+  tabla III de la hoja de datos: CH0 $=001$, CH1 $=101$, CH2 $=010$,
+  CH3 $=110$.
+\item SGL/DIF $=1$ selecciona una sola terminal (contra COM).
+\item PD1 $=$ PD0 $=1$: reloj externo y sin apagado entre conversiones.
+\end{itemize}
+
+Con esos valores el byte se arma con la macro
+\begin{lstlisting}[language=C]
+#define ADS8343_CTRL(a2a1a0)  ((uint8_t)(0x80u | ((a2a1a0) << 4) | 0x07u))
+\end{lstlisting}
+y resultan \code{0x97}, \code{0xD7}, \code{0xA7} y \code{0xE7} para CH0 a
+CH3.
+
+\subsection{Trama de 32 relojes}
+\label{sec:trama32}
+
+Con reloj externo la conversión completa ocupa 32 flancos de DCLK con
+\code{CS} en bajo (figura~8 de SBAS183C). La figura~\ref{fig:trama32}
+muestra la secuencia bit por bit.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=0.45cm]
+  % DIN
+  \node[rowlab] at (-0.2, 0.25) {DIN};
+  \foreach \n [count=\i from 0] in {S,A2,A1,A0,-,SD,P1,P0}
+    \node[bit, fill=black!10] at (\i, 0) {\n};
+  \foreach \i in {8,...,31}
+    \node[bit] at (\i, 0) {0};
+  % BUSY
+  \node[rowlab] at (-0.2, -0.95) {BUSY};
+  \draw[semithick] (0,-1.15) -- (8,-1.15) -- (8,-0.75) -- (9,-0.75)
+                   -- (9,-1.15) -- (32,-1.15);
+  % DOUT
+  \node[rowlab] at (-0.2, -1.95) {DOUT};
+  \foreach \i in {0,...,7}
+    \node[bit, fill=black!4] at (\i, -2.2) {};
+  \node[bit, fill=black!4] at (8, -2.2) {x};
+  \foreach \i in {9,...,24}
+    \node[bit, fill=black!10] at (\i, -2.2) {\the\numexpr24-\i\relax};
+  \foreach \i in {25,...,31}
+    \node[bit] at (\i, -2.2) {0};
+  % Bytes
+  \foreach \b in {0,...,3} {
+    \draw[densely dashed, black!50] (8*\b, 0.75) -- (8*\b, -2.45);
+    \node[font=\scriptsize] at (8*\b+4, 0.95) {byte \b};
+    \node[font=\scriptsize\ttfamily] at (8*\b+4, -2.75) {rx[\b]};
+  }
+  \draw[densely dashed, black!50] (32, 0.75) -- (32, -2.45);
+  \foreach \c in {1,9,25,32}
+    \node[font=\tiny] at (\c-0.5, -3.2) {\c};
+  \node[font=\tiny, anchor=east] at (-0.2, -3.2) {reloj};
+\end{tikzpicture}
+\caption{Conversión de un canal con reloj externo. En DOUT los números son
+los bits D15 a D0; el reloj 9 es el ciclo de BUSY, en el que DOUT todavía no
+es válido. SD = SGL/DIF, P1 y P0 = PD1 y PD0.}
+\label{fig:trama32}
+\end{figure}
+
+El ADS8343 toma DIN en el flanco de subida de DCLK y cambia DOUT en el de
+bajada. Durante el reloj~9 BUSY sube mientras se decide el bit más
+significativo; los relojes 10 a 25 sacan D15 a D0 y los 26 a 32 dan ceros.
+El resultado queda corrido un bit respecto a los bytes del SPI:
+\begin{align*}
+\text{rx[1]} &= \text{x}\;\text{D15}\ldots\text{D9},\\
+\text{rx[2]} &= \text{D8}\ldots\text{D1},\\
+\text{rx[3]} &= \text{D0}\;0\,0\,0\,0\,0\,0\,0,
+\end{align*}
+y se reconstruye con
+\begin{lstlisting}[language=C]
+codigo = ((uint16_t)(rx1 & 0x7Fu) << 9)
+       | ((uint16_t)rx2 << 1)
+       | (uint16_t)(rx3 >> 7);
+\end{lstlisting}
+
+\paragraph{Ejemplo.} Con $\text{COM} = V_{\text{REF}} = 1650$\,mV y
+2813\,mV en la entrada, el código es
+$(2813 - 1650)\cdot 32768/1650 \approx 23\,100 = \code{0x5A3C}$, es decir,
+D15\ldots D0 $= \code{0101\,1010\,0011\,1100}$. Los bytes que llegan son
+$\text{rx[1]} = \code{0}\,\code{0101101} = \code{0x2D}$,
+$\text{rx[2]} = \code{00011110} = \code{0x1E}$ y
+$\text{rx[3]} = \code{0}\,\code{0000000} = \code{0x00}$. La expresión anterior
+da $\code{0x2D} \,\&\, \code{0x7F} = \code{0x2D}$, desplazado 9 lugares
+\code{0x5A00}; más $\code{0x1E} \ll 1 = \code{0x3C}$; más $0$: \code{0x5A3C}.
+
+\subsection{Referencia y COM}
+\label{sec:ref}
+
+VREF (terminal 8) y COM (terminal 6) se toman de un mismo nodo de 1.65\,V,
+obtenido de VTG con un divisor de dos resistencias iguales y un capacitor a
+GND (figura~\ref{fig:ref}).
+
+\begin{figure}[H]
+\centering
+\begin{circuitikz}[scale=0.9, transform shape, font=\small]
+  \draw (0,4.5) node[left] {VTG (3.3\,V)} to[short, o-] (1.5,4.5)
+        to[R, l_=56\,k$\Omega$] (1.5,2.25)
+        to[R, l_=56\,k$\Omega$, *-] (1.5,0) node[ground] {};
+  \draw (1.5,2.25) to[short] (4,2.25)
+        to[C, l=1\,$\mu$F, *-] (4,0) node[ground] {};
+  \draw (4,2.25) to[short, -o] (6.5,2.25) node[right]
+        {terminales 8 (VREF) y 6 (COM)};
+\end{circuitikz}
+\caption{Divisor de la referencia y de COM.}
+\label{fig:ref}
+\end{figure}
+
+\begin{equation*}
+V_{\text{nodo}} = 3.3\,\text{V}\cdot\frac{56\,\text{k}\Omega}
+                  {56\,\text{k}\Omega + 56\,\text{k}\Omega} = 1.65\,\text{V},
+\qquad
+R_{\text{th}} = 56\,\text{k}\Omega \parallel 56\,\text{k}\Omega
+              = 28\,\text{k}\Omega .
+\end{equation*}
+
+El capacitor suministra la carga que el convertidor toma de VREF en cada
+conversión, que una fuente de 28\,k$\Omega$ no alcanza a entregar. Con
+$\tau = 28\,\text{k}\Omega \cdot 1\,\mu\text{F} = 28$\,ms el nodo se
+estabiliza unos 150\,ms ($\approx 5\tau$) después de alimentar. Sin
+capacitor deben usarse resistencias de 1 a 4.7\,k$\Omega$.
+
+Con resistencias de 5\,\% el nodo puede quedar entre 1.57 y 1.73\,V. Por
+eso VREF y COM no son constantes del firmware: el dsPIC envía códigos y la
+PC aplica la ecuación~\eqref{eq:adc} con los valores medidos en el nodo,
+que se pasan con \code{-vref} y \code{-com} a los programas de prueba o
+como parámetros del bloque \code{daqPicAdc}. Un error en COM desplaza todas
+las lecturas; un error en VREF cambia la pendiente.
+
+% ===========================================================================
+\section{Prueba aislada}
+\label{sec:aislada}
+
+Antes de integrar el ADC al enlace se probó solo, con el proyecto
+\code{MPLAB/Melody Example ADCC\_Examples\_Original.X} (commit
+\code{0c082cf}). Este proyecto lee los cuatro canales cada 250\,ms y los
+imprime por UART1 (RC10) a 115\,200\,baud, visibles en el puerto serie de
+la Curiosity Nano (\code{/dev/ttyACM0}). Usa el reloj sin PLL
+($F_{cy} = 4$\,MHz) y SPI2 a $4\,\text{MHz}/32 = 125$\,kHz, con \code{CS}
+en RB10.
+
+Además de las lecturas imprime una línea \code{pines:} con el estado de DOUT
+y BUSY sin reloj. Cada terminal se lee una vez con la resistencia interna de
+pull-up y otra con la de pull-down:
+
+\begin{center}
+\small
+\begin{tabular}{@{}cccl@{}}
+\toprule
+con pull-up & con pull-down & estado & significado \\
+\midrule
+1 & 0 & \code{Z} & nadie maneja la línea \\
+0 & 0 & \code{0} & la línea está en bajo \\
+1 & 1 & \code{1} & la línea está en alto \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Con \code{CS} en alto el ADS8343 deja DOUT y BUSY en alta impedancia
+(\code{Z Z}); con \code{CS} en bajo y sin reloj las mantiene en
+\code{0 0}. Si con \code{CS} en bajo siguen en \code{Z}, el chip no está
+alimentado, \code{SHDN} está en bajo o \code{CS} no llega a la terminal 15.
+Esta prueba fija el formato de la trama de 32 relojes y la decodificación
+de la sección~\ref{sec:trama32}, que la fase 2 reutiliza sin cambios.
+
+% ===========================================================================
+\section{Conexiones}
+\label{sec:conexiones}
+
+\subsection{Bus SPI2 compartido}
+
+El ADS8343 comparte SCK2 y SDO2 con el DAC8554 y agrega SDI2 para el
+resultado (figura~\ref{fig:bus}). Cada dispositivo tiene su propia línea de
+selección.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \draw[semithick, fill=black!7, rounded corners=1.5pt] (0,-2.9) rectangle (2.6,2.5);
+  \node[font=\footnotesize, above] at (1.3,2.5) {dsPIC33CK (SPI2)};
+  \draw[semithick, rounded corners=1.5pt] (8,-0.1) rectangle (10.6,2.5);
+  \node[font=\footnotesize, above] at (9.3,2.5) {DAC8554};
+  \draw[semithick, rounded corners=1.5pt] (8,-2.9) rectangle (10.6,-0.5);
+  \node[font=\footnotesize, below] at (9.3,-2.9) {ADS8343};
+  % terminales del dsPIC
+  \foreach \y/\t in {2.0/RB4, 1.2/RB0 SCK2, 0.4/RB2 SDO2, -1.9/RB1 SDI2, -2.4/RB7}
+    \node[anchor=east] at (2.55,\y) {\t};
+  % terminales del DAC
+  \foreach \y/\t in {2.0/SYNC 9, 1.2/SCLK 10, 0.4/DIN 11}
+    \node[anchor=west] at (8.05,\y) {\t};
+  % terminales del ADC
+  \foreach \y/\t in {-0.9/DCLK 16, -1.4/DIN 14, -1.9/DOUT 12, -2.4/\code{CS} 15}
+    \node[anchor=west] at (8.05,\y) {\t};
+  % líneas
+  \draw[sig] (2.6,2.0) -- (8,2.0);
+  \draw[sig] (2.6,1.2) -- (8,1.2);
+  \draw[sig] (2.6,0.4) -- (8,0.4);
+  \draw[sig] (5,1.2) -- (5,-0.9) -- (8,-0.9);
+  \draw[sig] (4,0.4) -- (4,-1.4) -- (8,-1.4);
+  \fill (5,1.2) circle (1.6pt) (4,0.4) circle (1.6pt);
+  \draw[sig] (8,-1.9) -- (2.6,-1.9);
+  \draw[sig] (2.6,-2.4) -- (8,-2.4);
+  % nombres de las señales
+  \node[above] at (6.5,2.0) {selección del DAC};
+  \node[above] at (6.5,1.2) {reloj};
+  \node[above] at (6.5,0.4) {datos};
+  \node[above] at (6.5,-1.9) {resultado};
+  \node[above] at (6.5,-2.4) {selección del ADC};
+\end{tikzpicture}
+\caption{Bus SPI2 con los dos dispositivos. En cada dispositivo se indica
+el nombre y el número de la terminal.}
+\label{fig:bus}
+\end{figure}
+
+El reparto del bus funciona porque cada dispositivo ignora el tráfico que
+no es suyo:
+\begin{itemize}
+\item Mientras se convierte un canal del ADC, \code{SYNC} permanece en alto
+  y el DAC8554 no desplaza datos.
+\item Mientras se escribe al DAC, el \code{CS} del ADC está en alto: el
+  ADS8343 no toma DIN y deja DOUT en alta impedancia.
+\item Las dos transferencias se hacen desde el lazo principal del dsPIC,
+  una después de otra. La interrupción del enlace no usa SPI2, así que no
+  hay acceso concurrente al bus (sección~\ref{sec:lazo}).
+\end{itemize}
+
+\subsection{Terminales del ADS8343}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}cll|cll@{}}
+\toprule
+Term. & Nombre & Conexión & Term. & Nombre & Conexión \\
+\midrule
+1 & +VCC & VTG (3.3\,V) & 16 & DCLK & RB0 (SCK2) \\
+2 & CH0 & entrada, 0 a 3.3\,V & 15 & \code{CS} & \textbf{RB7} \\
+3 & CH1 & entrada, 0 a 3.3\,V & 14 & DIN & RB2 (SDO2) \\
+4 & CH2 & entrada, 0 a 3.3\,V & 13 & BUSY & sin conectar \\
+5 & CH3 & entrada, 0 a 3.3\,V & 12 & DOUT & RB1 (SDI2) \\
+6 & COM & nodo del divisor & 11 & GND & GND \\
+7 & \code{SHDN} & VTG (3.3\,V) & 10 & GND & GND \\
+8 & VREF & nodo del divisor & 9 & +VCC & VTG (3.3\,V) \\
+\bottomrule
+\end{tabular}
+\caption{Conexiones del ADS8343 en la fase 2.}
+\label{tab:terminales}
+\end{table}
+
+\paragraph{Cambio de \code{CS}: RB10 a RB7.} En la prueba aislada
+\code{CS} iba en RB10. En \code{dsPicDaq} RB10 es SS1, la selección del
+enlace con la PC (AD3 del FT2232H); si se dejara ahí, la PC seleccionaría
+el ADC en cada transferencia y el dsPIC no podría manejar la línea. En la
+fase 2 \code{CS} pasa a RB7, que estaba libre.
+
+\paragraph{BUSY.} Con reloj externo el instante en que aparece el
+resultado es fijo (reloj 10), así que BUSY no se necesita. Puede quedar sin
+conectar o en RB3.
+
+\paragraph{Otras terminales.} \code{SHDN} es activa en bajo: al aire o en
+GND el convertidor queda apagado. Las entradas que no se usen van a GND.
+
+% ===========================================================================
+\section{Firmware}
+\label{sec:firmware}
+
+\subsection{Compilación}
+
+\code{compilar.sh} acepta ahora un argumento:
+\begin{lstlisting}
+MPLAB/dsPicDaq.X/compilar.sh          # fase 1 -> MPLAB/dsPicDaq.hex
+MPLAB/dsPicDaq.X/compilar.sh fase2    # fase 2 -> MPLAB/dsPicDaqFase2.hex
+\end{lstlisting}
+Con \code{fase2} agrega \code{-DDAQ\_FASE2} a cada archivo C y compila
+también \code{adc.c}. Los objetos de cada versión van a
+\code{build/linux/dsPicDaq} y \code{build/linux/dsPicDaqFase2}, de modo que
+una compilación no reutiliza los objetos de la otra. Las demás opciones
+(\code{-O1}, pila de 16 bytes con guarda, \code{bin2hex -a}) no cambian.
+
+\subsection{Módulo \code{adc.c}}
+
+\code{adc.c} expone dos funciones (\code{adc.h}):
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Función & Descripción \\
+\midrule
+\code{adc\_inicializar()} & Configura RB7 y RB1, asigna SDI2 a RB1 y
+  descarta la primera conversión. Se llama después de
+  \code{dac\_inicializar()}. \\
+\code{adc\_leer(canal)} & Convierte el canal 0--3 y regresa el código en
+  complemento a dos. Al terminar deja SPI2 configurado para el DAC. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsubsection{Inicialización}
+
+\begin{enumerate}
+\item \code{CS} en alto antes de hacer salida a RB7, para no generar un
+  flanco de selección.
+\item MCC deja RB7 y RB1 como entradas analógicas; se limpian
+  \code{ANSELB7} y \code{ANSELB1}. RB7 queda como salida y RB1 como
+  entrada.
+\item La configuración de MCC para el DAC sólo usa SCK2 y SDO2. La entrada
+  SDI2 se asigna por PPS a RP33 (RB1). La escritura de
+  \code{RPINR22bits.SDI2R} va entre dos llamadas a
+  \code{\_\_builtin\_write\_RPCON()}: con \code{0x0000} se desbloquean los
+  registros de PPS y con \code{0x0800} se vuelven a bloquear.
+\item Se hace una conversión y se descarta. Tras el arranque no se sabe en
+  qué modo de reloj quedó el ADS8343, y un cambio de modo hace inválida la
+  conversión en curso.
+\end{enumerate}
+
+\subsubsection{Cambio de modo de SPI2}
+
+Los dos dispositivos no muestrean DIN en el mismo flanco: el ADS8343 lo
+toma en el de subida (\code{CKE} $=1$) y el DAC8554 en el de bajada
+(\code{CKE} $=0$). Tampoco usan la misma velocidad. \code{CKE} y el divisor
+de reloj sólo se pueden cambiar con el módulo apagado, así que cada
+conversión apaga SPI2, lo reconfigura, convierte y lo deja otra vez en el
+modo del DAC:
+\begin{lstlisting}[language=C]
+static void spi2_modo(uint16_t cke, uint16_t brg)
+{
+    SPI2CON1Lbits.SPIEN = 0U;
+    SPI2CON1Lbits.CKE = cke;
+    SPI2BRGL = brg;
+    SPI2CON1Lbits.SPIEN = 1U;
+}
+\end{lstlisting}
+
+La frecuencia de SCK es $F_P / (2(\text{SPI2BRGL} + 1))$ con
+$F_P = 50$\,MHz:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Dispositivo & \code{CKE} & \code{SPI2BRGL} & SCK & Bits por trama & Duración \\
+\midrule
+ADS8343 & 1 & 31 & 781\,kHz & 32 & 41\us \\
+DAC8554 & 0 & 15 & 1.56\,MHz & 24 & 15.4\us \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection{Lectura de un canal}
+
+\begin{lstlisting}[language=C]
+spi2_modo(1U, ADC_SPI2BRG);
+ADS8343_CS_BAJO();
+__delay32(ADC_TCY_CSS);                     /* tCSS >= 100 ns */
+(void)SPI2_ByteExchange(ads8343_ctrl[canal & 3u]);
+rx1 = SPI2_ByteExchange(0x00u);
+rx2 = SPI2_ByteExchange(0x00u);
+rx3 = SPI2_ByteExchange(0x00u);
+ADS8343_CS_ALTO();
+spi2_modo(0U, DAC_SPI2BRG);
+\end{lstlisting}
+
+La hoja de datos pide al menos $t_{CSS} = 100$\,ns entre la bajada de
+\code{CS} y el primer flanco de DCLK. A 50\,MHz son cinco ciclos de 20\,ns
+(\code{ADC\_TCY\_CSS} $=5$). En la prueba aislada, a 125\,kHz, este retardo
+no hacía falta. El byte que regresa con el de control se descarta; los
+otros tres se combinan como en la sección~\ref{sec:trama32}.
+
+\subsection{Lazo principal}
+\label{sec:lazo}
+
+En la fase 1 el lazo principal sólo esperaba valores nuevos para el DAC; el
+enlace con la PC se atiende por completo en interrupciones (DMA de SPI1 e
+INT1 al subir SS1). En la fase 2 cada vuelta del lazo convierte además un
+canal, en orden CH0, CH1, CH2, CH3, CH0\ldots:
+
+\begin{lstlisting}[language=C]
+while (1)
+{
+    if (enlace_dac_pendiente(&valor) && valor != ultimo) {
+        dac_escribir(valor);
+        ultimo = valor;
+    }
+#ifdef DAQ_FASE2
+    enlace_adc_actualizar(canal, adc_leer(canal));
+    canal = (uint8_t)((canal + 1u) & 3u);
+#endif
+}
+\end{lstlisting}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+  \foreach \x/\w/\t/\f in {0/1.4/CH0/8, 1.4/0.45/DAC/30, 1.85/1.4/CH1/8,
+                           3.25/1.4/CH2/8, 4.65/1.4/CH3/8, 6.05/1.4/CH0/8}
+    \node[cell, minimum width=\w cm, fill=black!\f, font=\tiny\ttfamily] at (\x,0) {\t};
+  \draw[sig] (-0.2,-0.25) -- (8.0,-0.25) node[right, font=\scriptsize] {$t$};
+  \draw[decorate, decoration={brace, mirror, amplitude=4pt}]
+     (0,-0.4) -- (6.05,-0.4)
+     node[midway, below=5pt, font=\scriptsize] {barrido de los cuatro canales, $\approx 200\,\mu$s};
+\end{tikzpicture}
+\caption{Ocupación del lazo principal. Cada canal toma unos 50\us
+(41\us de transferencia más el cambio de modo). Una escritura al DAC
+(15\us) se intercala entre dos conversiones.}
+\label{fig:lazo}
+\end{figure}
+
+Consecuencias:
+\begin{itemize}
+\item Un valor nuevo para el DAC espera a lo más una conversión, unos
+  50\us. Con el periodo de muestreo de 1\,ms de las pruebas, el retraso
+  agregado es menor al 5\,\% del periodo.
+\item Los cuatro canales se renuevan cada $\approx 200\,\mu$s. No son
+  simultáneos: entre dos canales consecutivos hay unos 50\us.
+\item SPI2 sólo se usa desde el lazo principal. La escritura al DAC y la
+  conversión nunca se traslapan, por lo que no hace falta exclusión mutua
+  sobre el bus.
+\end{itemize}
+
+\subsection{Cambios en \code{enlace.c}}
+
+Los códigos pasan del lazo principal a la interrupción a través de un
+arreglo:
+\begin{lstlisting}[language=C]
+static volatile int16_t adc_codigo[DAQ_ADC_CANALES];
+
+void enlace_adc_actualizar(uint8_t canal, int16_t codigo)
+{
+    adc_codigo[canal & 3u] = codigo;
+}
+\end{lstlisting}
+
+El dsPIC es una arquitectura de 16 bits: la escritura de un \code{int16\_t}
+es una sola instrucción y la interrupción no puede leer una palabra a
+medias. Lo que sí puede ocurrir es que, al armar la respuesta, unos canales
+sean del barrido actual y otros del anterior. Para este uso no es un
+problema y evita deshabilitar interrupciones en el lazo.
+
+\code{construir\_respuesta()}, que se ejecuta en INT1 al terminar cada
+transferencia, copia los cuatro códigos en la trama (byte bajo primero)
+antes de calcular el CRC:
+\begin{lstlisting}[language=C]
+for (i = 0u; i < DAQ_ADC_CANALES; i++) {
+    uint16_t c = (uint16_t)adc_codigo[i];
+    trama[DAQ_PIC_ADC0 + 2u * i]      = (uint8_t)c;
+    trama[DAQ_PIC_ADC0 + 2u * i + 1u] = (uint8_t)(c >> 8);
+}
+\end{lstlisting}
+
+El resto de \code{enlace.c} ya estaba escrito en términos de
+\code{DAQ\_TRAMA\_LEN} (búferes de DMA, contadores \code{DMACNT0} y
+\code{DMACNT1}, verificación de longitud y CRC), por lo que la trama de 16
+bytes no requirió otros cambios.
+
+% ===========================================================================
+\section{Protocolo: trama de 16 bytes}
+\label{sec:protocolo}
+
+\subsection{Formato}
+
+La trama de la fase 2 es la de la fase 1 con ocho bytes más. La
+figura~\ref{fig:tramas} muestra ambos sentidos.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=0.95cm, scale=0.86, transform shape]
+  \foreach \i in {0,...,15}
+    \node[font=\tiny] at (\i+0.5, 1.4) {\i};
+  % PC -> dsPIC
+  \node[rowlab] at (-0.1, 0.8) {PC $\to$ dsPIC};
+  \node[cell, minimum width=0.95cm, fill=black!10] at (0,0.55) {A5};
+  \node[cell, minimum width=0.95cm] at (1,0.55) {seq};
+  \node[cell, minimum width=0.95cm] at (2,0.55) {DAC\_H};
+  \node[cell, minimum width=0.95cm] at (3,0.55) {DAC\_L};
+  \node[cell, minimum width=0.95cm] at (4,0.55) {flags};
+  \node[cell, minimum width=9.5cm, fill=black!3] at (5,0.55) {0 (bytes 5 a 14)};
+  \node[cell, minimum width=0.95cm, fill=black!10] at (15,0.55) {CRC};
+  % dsPIC -> PC
+  \node[rowlab] at (-0.1, -0.3) {dsPIC $\to$ PC};
+  \node[cell, minimum width=0.95cm, fill=black!10] at (0,-0.55) {5A};
+  \node[cell, minimum width=0.95cm] at (1,-0.55) {seq};
+  \node[cell, minimum width=3.8cm] at (2,-0.55) {posición (int32 LE)};
+  \node[cell, minimum width=0.95cm, font=\tiny\ttfamily] at (6,-0.55) {status};
+  \foreach \c in {0,...,3}
+    \node[cell, minimum width=1.9cm, fill=black!8] at (7+2*\c,-0.55) {CH\c\ (LE)};
+  \node[cell, minimum width=0.95cm, fill=black!10] at (15,-0.55) {CRC};
+  % fase 1 límite
+  \draw[densely dashed, thick] (8,-0.8) -- (8,1.25);
+  \node[font=\scriptsize, anchor=west] at (8.05,-1.05) {la trama de la fase 1 ocupa los bytes 0 a 7};
+\end{tikzpicture}
+\caption{Tramas de la fase 2. Los bytes en gris oscuro son nuevos en la
+respuesta. LE: \emph{little-endian}, byte bajo primero.}
+\label{fig:tramas}
+\end{figure}
+
+En \code{protocolo/daq\_protocolo.h} los índices que antes eran fijos ahora
+dependen de la longitud:
+\begin{lstlisting}[language=C]
+#ifdef DAQ_FASE2
+#define DAQ_TRAMA_LEN    16u
+#else
+#define DAQ_TRAMA_LEN    8u
+#endif
+#define DAQ_PC_CRC       (DAQ_TRAMA_LEN - 1u)
+#define DAQ_PIC_CRC      (DAQ_TRAMA_LEN - 1u)
+#ifdef DAQ_FASE2
+#define DAQ_PIC_ADC0     7u      /* 4 canales, int16 little-endian c/u */
+#define DAQ_ADC_CANALES  4u
+#endif
+\end{lstlisting}
+
+En la fase 1 los bytes 5 y 6 de la trama de la PC se ponían en cero uno por
+uno. \code{daq\_armar\_trama\_pc()} ahora llena con ceros todo lo que hay
+entre \code{flags} y el CRC, lo que sirve para cualquier longitud. El CRC
+sigue siendo CRC-8/SMBUS (polinomio \code{0x07}, valor inicial
+\code{0x00}) sobre los primeros \code{DAQ\_TRAMA\_LEN} $-1$ bytes.
+
+Se mantiene el orden de bytes de la fase 1 en cada sentido: el código del
+DAC viaja con el byte alto primero, la posición y los canales del ADC con el
+byte bajo primero.
+
+\subsection{Funciones nuevas}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Función & Descripción \\
+\midrule
+\code{daq\_leer\_adc(trama, adc)} & Extrae los cuatro códigos de una
+  respuesta ya validada con \code{daq\_leer\_trama\_pic()}. \\
+\code{daq\_adc\_a\_mv(código, vref, com)} & Ecuación~\eqref{eq:adc}, en
+  mV. Sólo se usa en la PC. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\code{DAQ\_ADC\_VREF\_MV} y \code{DAQ\_ADC\_COM\_MV} valen 1650 y son los
+valores por omisión de \code{-vref} y \code{-com}.
+
+\subsection{Ejemplo}
+
+Las tramas siguientes se generaron con las funciones de
+\code{daq\_protocolo.h} compiladas con \code{-DDAQ\_FASE2}. La PC pide 0\,V
+con la salida habilitada (secuencia \code{0x12}):
+\begin{center}
+\code{A5 12 7F FF 01 00 00 00 00 00 00 00 00 00 00 60}
+\end{center}
+y para $+1$\,V el código es 45\,874 (\code{0xB332}):
+\begin{center}
+\code{A5 12 B3 32 01 00 00 00 00 00 00 00 00 00 00 2F}
+\end{center}
+Una respuesta con posición 1000, status 0 y los canales en \code{0x5A3C},
+\code{0x0000}, \code{0x8000} y \code{0x7FFF}:
+\begin{center}
+\code{5A 12 E8 03 00 00 00 3C 5A 00 00 00 80 FF 7F CA}
+\end{center}
+Con $\text{COM} = V_{\text{REF}} = 1650$\,mV los canales son 2813.2,
+1650.0, 0.0 y 3299.9\,mV.
+
+\subsection{Tiempo de transferencia}
+
+El FT2232H opera a 1\,MHz. La trama de 16 bytes ocupa
+$16 \times 8 = 128$ bits, es decir, 128\us de reloj, contra 64\us en la
+fase 1. Con el periodo de 1\,ms usado en las pruebas la transferencia sigue
+siendo una fracción pequeña del paso.
+
+% ===========================================================================
+\section{Nivel de reposo del DAC}
+\label{sec:reposo}
+
+El commit \code{598ad1e} incluye un cambio que afecta a las dos fases. El
+nivel de reposo es el código que recibe el DAC al arrancar el dsPIC, al
+inicio y al final de la simulación, con la salida deshabilitada y cuando
+expira la vigilancia de 50\,ms. Antes era el código 0, que corresponde a
+$-2.5$\,V en la escala y a 0\,V en \code{VOUTA}. Se comprobó en el montaje
+que el reposo de la etapa que sigue al DAC está a medio rango, por lo que
+ahora es \code{DAQ\_DAC\_CERO}:
+\begin{lstlisting}[language=C]
+#define DAQ_DAC_ESCALA  (65535.0 * DAQ_VOUT_MAX / (2.0 * DAQ_V_MAX * DAQ_VREF))
+#define DAQ_DAC_CERO    ((uint16_t)(DAQ_DAC_ESCALA * DAQ_V_MAX))   /* 0 V */
+#define DAQ_DAC_REPOSO  DAQ_DAC_CERO             /* 0 V: VOUTA = 1.65 V */
+\end{lstlisting}
+Con \code{DAQ\_VREF} $=$ \code{DAQ\_V\_MAX} $=$ \code{DAQ\_VOUT\_MAX}
+$=2.5$, la escala es $13\,107$ cuentas por volt y
+\code{DAQ\_DAC\_CERO} $= \lfloor 13107 \times 2.5 \rfloor = 32\,767$. Con
+VREFH del DAC en VTG, \code{VOUTA} $= 3.3\,\text{V}\cdot 32767/65536 =
+1.65$\,V. En general
+\begin{equation}
+\text{VOUTA} = 0.66\,(V + 2.5)\ \text{V},
+\end{equation}
+con $V$ el voltaje pedido en $\pm 2.5$\,V.
+
+El mismo criterio se aplicó a \code{daq\_voltaje\_a\_dac()}: una entrada
+NaN, que antes se llevaba a $-2.5$\,V, ahora se lleva a 0\,V. Se ajustaron
+los mensajes y comentarios de \code{daqPic}, \code{daqPicInicio},
+\code{initializePic} y \code{ftdi\_compartido.h}, las pruebas del protocolo
+y la documentación.
+
+% ===========================================================================
+\section{Programas de prueba en la PC}
+\label{sec:pc}
+
+Los programas de la PC se compilan dos veces desde el mismo fuente; la
+versión con sufijo \code{\_fase2} lleva \code{-DDAQ\_FASE2}. El núcleo
+común (\code{herramientas/comun/enlace\_prueba.h}) extrae los códigos de
+cada respuesta válida y acumula su mínimo, máximo y suma. La primera
+respuesta no se cuenta: se armó antes de la primera transferencia y sus
+códigos son 0.
+
+\subsection{\code{prueba\_enlace\_fase2}}
+
+\begin{lstlisting}
+make -C herramientas/prueba_enlace               # prueba_enlace y prueba_enlace_fase2
+make -C herramientas/prueba_enlace windows-fase2 # prueba_enlace_fase2.exe (MinGW)
+
+prueba_enlace_fase2 [opciones de prueba_enlace] [-vref mV] [-com mV]
+\end{lstlisting}
+
+Acepta las opciones de \code{prueba\_enlace} (\code{-n}, \code{-periodo},
+\code{-salida}, \code{-voltaje}, \code{-registro}) y agrega \code{-vref} y
+\code{-com}. Cada medio segundo imprime los canales:
+\begin{lstlisting}
+  ADC [mV]  CH0      3  CH1     -1  CH2      2  CH3      0   posición 0
+\end{lstlisting}
+Al terminar, además del resumen de errores del enlace, imprime por canal el
+mínimo, la media y el máximo en mV y los códigos extremos. Revisa dos casos
+que indican que el convertidor no está convirtiendo:
+
+\begin{itemize}
+\item Todos los códigos son 0: DOUT está siempre en bajo. Los cuatro canales
+  marcan COM ($\approx 1650$\,mV). Causas: \code{CS}, DIN o DCLK no llegan,
+  \code{SHDN} en bajo, o DOUT en corto a GND.
+\item Todos los códigos son $-1$: DOUT siempre en alto; el pull-up de RB1
+  lo sostiene porque la terminal 12 no está conectada, o está en corto a
+  3.3\,V.
+\end{itemize}
+
+\subsection{\code{visor\_enlace\_fase2}}
+
+\begin{lstlisting}
+make -C herramientas/visor_enlace fase2
+visor_enlace_fase2 -periodo 1000 -vref 1648 -com 1648
+visor_enlace_fase2 -simulado -periodo 1000
+\end{lstlisting}
+
+Es el visor de la fase 1 (modelo, Scope, contadores, tramas con error) con
+tres agregados:
+\begin{itemize}
+\item Panel \emph{Entradas analógicas (ADS8343)}: cada canal en mV con una
+  barra de 0 a 3.3\,V, su código, y el mínimo, la media y el máximo desde
+  el inicio. VREF y COM se editan ahí, también con la prueba en curso.
+  Casillas para elegir qué canales se grafican.
+\item Display \emph{Entradas analógicas ADS8343 [mV]} en el Scope, de 0 a
+  3.3\,V, con el eje de tiempo ligado a los demás.
+\item \code{ch0} a \code{ch3}, en mV, en el archivo de \emph{To Workspace}
+  (\code{.mat} o \code{.csv}).
+\end{itemize}
+
+Con \code{-simulado} no se usa hardware: CH0 es una senoidal de 0.5\,Hz,
+CH1 sigue a la salida del DAC, CH2 está en GND y CH3 en 3.3\,V.
+
+En la fase 2 el mapa de bits del visor no puede predecir los bytes del ADC,
+porque dependen de la entrada. Un bit erróneo en ellos aparece como
+diferencia en el byte del CRC.
+
+\subsection{\code{panel\_fase2}}
+
+\code{panel\_fase2} es una ventana ImGui sin modelo ni PID, hecha para los
+pasos de la sección~\ref{sec:procedimiento}. Usa el núcleo de
+\code{prueba\_enlace} en un hilo aparte y el simulador del visor.
+\begin{itemize}
+\item Los cuatro canales en grande (mV, barra, código, mínimo y máximo) y su
+  gráfica contra el tiempo.
+\item Salida del DAC fija (botones para $-2$, 0 y 1\,V), rampa o senoidal,
+  con el \code{VOUTA} esperado, que se grafica junto a los canales.
+\item Encoder y estado del enlace: tramas, errores, duración.
+\item Comprobaciones automáticas: enlace sin errores, ADC convirtiendo, y
+  CH1 igual a \code{VOUTA}.
+\end{itemize}
+\begin{lstlisting}
+panel_fase2 [-simulado] [-periodo us] [-reloj Hz] [-vref mV] [-com mV]
+            [-iniciar] [-salida] [-captura archivo.ppm]
+\end{lstlisting}
+
+\subsection{Reporte PDF}
+
+\code{herramientas/reporte/reporte.py} reconoce la fase por la longitud de
+las tramas del CSV que escribe \code{-registro} (8 o 16 bytes; cualquier
+otra se rechaza). Con 16 bytes agrega:
+\begin{itemize}
+\item una tabla con el mínimo, la media, el máximo y la desviación estándar
+  de cada canal en mV, con los \code{-vref} y \code{-com} del comando;
+\item una gráfica de los cuatro canales contra el tiempo (a lo más 4000
+  puntos);
+\item el mapa de bits de 16 bytes;
+\item una observación si todos los códigos son 0 o $-1$.
+\end{itemize}
+\begin{lstlisting}
+prueba_enlace_fase2 -n 20000 -periodo 1000 -salida -vref 1648 -com 1648 \
+    -registro resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
+python3 herramientas/reporte/reporte.py resultados/AAAA-MM-DD_fase2/lazo_ch1.csv
+\end{lstlisting}
+
+% ===========================================================================
+\section{Simulink}
+\label{sec:simulink}
+
+\subsection{Compilación de los bloques}
+
+\code{compilar.m} recibe la fase:
+\begin{lstlisting}[language=Matlab]
+>> cd SIMULINK/DaqPic
+>> compilar            % fase 1, en SIMULINK/DaqPic
+>> compilar('fase2')   % fase 2, en SIMULINK/DaqPic/fase2
+\end{lstlisting}
+
+Con \code{'fase2'} compila con \code{-DDAQ\_FASE2} y \code{-outdir fase2}
+los bloques \code{daqPicInicio}, \code{daqPicEscribir}, \code{daqPicLeer},
+\code{initializePic}, \code{escribirPic}, \code{leerPic} y el bloque nuevo
+\code{daqPicAdc}, y copia a \code{fase2} \code{libmpsse.dll} y
+\code{msvcr120.dll}, que deben estar junto a los \code{.mexw64} que las
+cargan. \code{daqPic}, el bloque único, no se compila en la fase 2 porque no
+tiene salida para el ADC.
+
+\subsection{Separación de las dos fases}
+
+Los \code{.mexw64} de las dos fases se llaman igual. MATLAB da precedencia a
+la carpeta actual, así que un modelo de la fase 2 debe simularse con
+\code{SIMULINK/DaqPic/fase2} como carpeta actual. Como segunda protección,
+la estructura de estado que comparten los bloques (la \emph{llave}) lleva
+una marca distinta en cada fase:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Fase & \code{DAQ\_BLOQUES\_MAGIA} & Firmware esperado \\
+\midrule
+1 & \code{0x44415150} (\code{"DAQP"}) & \code{dsPicDaq} \\
+2 & \code{0x44415132} (\code{"DAQ2"}) & \code{dsPicDaqFase2} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Un bloque de una fase rechaza la llave de un \code{daqPicInicio} de la
+otra. Si el firmware no corresponde, \code{daqPicInicio} avisa al iniciar
+que el dsPIC no respondió con el protocolo esperado; el mensaje nombra el
+firmware correcto (\code{DAQ\_FIRMWARE}).
+
+En la fase 2 \code{daqPicInicio} guarda en el estado los cuatro códigos de
+la última respuesta válida (\code{e->comun.adc}, en 0 antes de la primera).
+
+\subsection{Bloque \code{daqPicAdc}}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Entrada & Llave de \code{daqPicInicio} o \code{initializePic} (fase 2). \\
+Salida & Vector de 4 elementos: CH0 a CH3 en V contra GND, de 0 a 3.3\,V. \\
+Parámetros & VREF y COM en mV, los medidos en el nodo del divisor (1650 y
+  1650 si no se han medido). VREF se acepta entre 100 y 3300\,mV y COM entre
+  0 y 3300\,mV; fuera de ese intervalo el valor probablemente está en V. \\
+Periodo & Heredado. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Igual que \code{daqPicLeer}, no usa el FT2232H: convierte con
+\code{daq\_adc\_a\_mv()} los códigos que \code{daqPicInicio} recibió en la
+transferencia del paso anterior. Los canales tienen por lo tanto el mismo
+retardo que la posición del encoder. Si se compila sin \code{DAQ\_FASE2} el
+archivo produce un error de compilación con la instrucción correcta.
+
+\subsection{Modelo de prueba}
+
+\begin{lstlisting}[language=Matlab]
+>> crear_modelo_fase2   % pasa a fase2, genera y abre DaqPicFase2Prueba.slx
+\end{lstlisting}
+
+\code{DaqPicFase2Prueba.slx} aplica durante 10\,s una senoidal de 1\,V y
+0.5\,Hz. Con \code{VOUTA} unida a CH1, el Scope \emph{ADS8343 [V]} muestra
+CH1 sobre la curva \emph{VOUTA esperado}, de 0.99 a 2.31\,V, y los canales
+en GND en 0\,V. \code{Errores} y \code{Atrasos} deben quedar en 0. Los
+canales quedan en la variable \code{adc} del workspace. La senoidal habilita
+la salida: el motor y la etapa de potencia deben estar desconectados.
+
+\subsection{Arnés en Linux}
+
+El arnés de \code{herramientas/arnes\_simulink} ejecuta las S-Functions
+fuera de MATLAB. Para la fase 2:
+\begin{lstlisting}
+make -C herramientas/arnes_simulink correr-fase2       # con la tarjeta
+herramientas/arnes_simulink/arnes_fase2 -sin-tarjeta   # sin la tarjeta
+\end{lstlisting}
+
+Sin la tarjeta sólo se prueba \code{daqPicAdc}:
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}Xl@{}}
+\toprule
+Prueba & Resultado esperado \\
+\midrule
+Puertos y periodo & 1 entrada, 1 salida de 4, heredado \\
+Llave en 0 & error \\
+Llave con la marca de la fase 1 & error \\
+Códigos $-32768$, 0, 32\,767, $-16384$ (VREF $=$ COM $=1650$) &
+  0, 1.65, 3.3, 0.825\,V \\
+Mismos códigos con VREF $=1600$, COM $=1700$ & CH0 $=0.1$\,V, CH1 $=1.7$\,V \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Con la tarjeta y \code{dsPicDaqFase2.hex}, el arnés corre además las
+pruebas de la fase 1 sobre la trama de 16 bytes y verifica que
+\code{daqPicAdc} acepte la llave de \code{daqPicInicio} y que los cuatro
+canales queden en $[0, 3.3]$\,V.
+
+% ===========================================================================
+\section{Procedimiento de prueba}
+\label{sec:procedimiento}
+
+El montaje es el de la fase 1 (DAC8554, FT2232H, encoder, cable de GND entre
+las tarjetas) más el ADS8343 con las conexiones de la
+tabla~\ref{tab:terminales} y el divisor de la figura~\ref{fig:ref}. El
+procedimiento completo está en \code{PRUEBAS.md}, sección 5.
+
+\begin{enumerate}
+\item \textbf{Firmware.} Compilar y cargar:
+\begin{lstlisting}
+MPLAB/dsPicDaq.X/compilar.sh fase2
+cp MPLAB/dsPicDaqFase2.hex /run/media/$USER/CURIOSITY/
+make -C herramientas/prueba_enlace
+\end{lstlisting}
+
+\item \textbf{El enlace sigue sano.} Con CH0 a CH3 en GND:
+\begin{lstlisting}
+prueba_enlace_fase2 -n 20000 -periodo 1000
+\end{lstlisting}
+  Debe terminar con \code{Resultado: SIN ERRORES} y los cuatro canales cerca
+  de 0\,mV.
+
+\item \textbf{El ADC mide.} Medir el nodo del divisor con el multímetro y
+  pasar el valor. Mover CH0 de GND a 3.3\,V durante la prueba:
+\begin{lstlisting}
+prueba_enlace_fase2 -n 30000 -periodo 1000 -vref 1648 -com 1648
+\end{lstlisting}
+  CH0 pasa de cerca de 0 a cerca de 3300\,mV; los demás canales no se
+  mueven.
+
+\item \textbf{Lazo PC--DAC--ADC--PC.} Unir \code{VOUTA} (terminal 1 del
+  DAC8554) con CH1 (terminal 3 del ADS8343). Desconectar el motor y la
+  etapa de potencia.
+\begin{lstlisting}
+prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje 0
+prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje -2
+prueba_enlace_fase2 -n 10000 -periodo 1000 -voltaje 1
+\end{lstlisting}
+  CH1 debe coincidir con el multímetro en \code{VOUTA}: 1650, 330 y
+  2310\,mV. Con \code{-salida} (rampa de $\pm 1$\,V) CH1 recorre de 990 a
+  2310\,mV.
+\end{enumerate}
+
+Los pasos 2 a 4 pueden hacerse también desde \code{visor\_enlace\_fase2} o
+\code{panel\_fase2}, y en Simulink con \code{DaqPicFase2Prueba.slx}.
+
+\subsection{Diagnóstico}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Síntoma & Causa probable \\
+\midrule
+\emph{el dsPIC no respondió por ninguna interfaz} & El dsPIC tiene
+  \code{dsPicDaq.hex}, no \code{dsPicDaqFase2.hex}. \\
+Errores de enlace & Los mismos casos que en la fase 1. \\
+Canales fijos en COM, código 0 & DOUT siempre en bajo: \code{CS} no llega
+  de RB7 a la 15, falta DIN (RB2 a 14) o DCLK (RB0 a 16), \code{SHDN} no
+  está en 3.3\,V, o DOUT en corto a GND. \\
+Canales fijos en COM, código $-1$ & DOUT desconectado de RB1 o en corto a
+  3.3\,V. \\
+Valores que saltan sin sentido & DOUT suelto; RB1 queda al aire. \\
+Valores corridos decenas de mV & \code{-vref} y \code{-com} no son los
+  medidos, o divisor de 56\,k$\Omega$ sin capacitor. \\
+El DAC deja de responder & El \code{CS} del ADC quedó en RB10, o
+  \code{SYNC} (RB4) no llega al DAC. \\
+\bottomrule
+\end{tabularx}
+\caption{Síntomas y causas en la fase 2.}
+\end{table}
+
+Para volver a la fase 1 se carga \code{MPLAB/dsPicDaq.hex} y se usan
+\code{prueba\_enlace} y los bloques de \code{SIMULINK/DaqPic}.
+
+% ===========================================================================
+\section{Estado y trabajo pendiente}
+
+El firmware, el protocolo, los programas de prueba, el reporte y los
+bloques de Simulink de la fase 2 están en \code{main} desde el 1 de
+diciembre de 2026. Las pruebas que no requieren la tarjeta (arnés con
+\code{-sin-tarjeta}, modo \code{-simulado} del visor y del panel) se pueden
+correr en cualquier momento. En \code{resultados/} no hay todavía registros
+de la fase 2; el último estado del ADS8343 en la tarjeta documentado en
+\code{informe.tex} es el del 27 de noviembre (prueba aislada, DOUT ya
+responde a \code{CS}, BUSY en alta impedancia y los cuatro canales en
+\code{0x0000}).
+
+Pendientes:
+\begin{enumerate}
+\item Ejecutar los pasos 2 a 4 de la sección~\ref{sec:procedimiento} con el
+  divisor armado y guardar los registros en
+  \code{resultados/AAAA-MM-DD\_fase2/} con su reporte.
+\item Medir el nodo del divisor y usar ese valor en \code{-vref}, \code{-com}
+  y en los parámetros de \code{daqPicAdc}.
+\item El divisor con capacitor basta para un barrido cada 200\us con la
+  carga de este montaje. Si se aumenta la frecuencia de conversión, la
+  referencia debe pasar por un seguidor con amplificador operacional o
+  sustituirse por una referencia de voltaje dedicada.
+\item \code{daqPic}, el bloque único, no tiene versión de la fase 2. Los
+  modelos de la fase 2 deben usar los tres bloques más \code{daqPicAdc}.
+\item Las dos fases siguen separadas por una opción de compilación. Cuando
+  la fase 2 quede validada en la tarjeta conviene decidir si sustituye a la
+  fase 1 y retirar la macro.
+\end{enumerate}
+
+% ===========================================================================
+\appendix
+\section{Archivos modificados}
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{7.4cm}p{8.1cm}@{}}
+\toprule
+Archivo & Cambio \\
+\midrule
+\endhead
+\code{MPLAB/dsPicDaq.X/adc.c}, \code{adc.h} & Nuevos: lectura del ADS8343
+  en SPI2. \\
+\code{MPLAB/dsPicDaq.X/main.c} & Un canal por vuelta del lazo
+  (\code{DAQ\_FASE2}). \\
+\code{MPLAB/dsPicDaq.X/enlace.c}, \code{enlace.h} &
+  \code{enlace\_adc\_actualizar()} y copia de los códigos a la respuesta. \\
+\code{MPLAB/dsPicDaq.X/compilar.sh} & Argumento \code{fase2}. \\
+\code{MPLAB/dsPicDaqFase2.hex} & Nuevo. \\
+\code{MPLAB/dsPicDaq.hex} & Recompilado con el nuevo reposo. \\
+\code{protocolo/daq\_protocolo.h} & Trama de 16 bytes, índices,
+  \code{daq\_leer\_adc()}, \code{daq\_adc\_a\_mv()}, reposo, NaN. \\
+\code{protocolo/prueba\_protocolo.c}, \code{Makefile} & Misma batería con
+  la trama de 16 bytes (\code{make prueba-fase2}) y prueba de los códigos
+  del ADC. \\
+\code{herramientas/comun/enlace\_prueba.h} & Códigos del ADC y
+  estadística. \\
+\code{herramientas/prueba\_enlace/} & Versión \code{\_fase2}, \code{.exe}
+  de Windows. \\
+\code{herramientas/visor\_enlace/} & Versión \code{\_fase2}: panel,
+  display, simulador del ADC. \\
+\code{herramientas/panel\_fase2/} & Nuevo. \\
+\code{herramientas/reporte/reporte.py} & Trama de 16 bytes, tabla y gráfica
+  del ADC. \\
+\code{herramientas/arnes\_simulink/} & \code{arnes\_fase2},
+  \code{-sin-tarjeta}. \\
+\code{SIMULINK/DaqPic/daqPicAdc.cpp} & Nuevo bloque. \\
+\code{SIMULINK/DaqPic/daq\_bloques.h} & Marca y firmware por fase, códigos
+  en el estado. \\
+\code{SIMULINK/DaqPic/daqPicInicio.cpp} & Guarda los códigos; mensajes con
+  el firmware de la fase. \\
+\code{SIMULINK/DaqPic/compilar.m} & \code{compilar('fase2')}. \\
+\code{SIMULINK/DaqPic/crear\_modelo\_fase2.m} & Nuevo. \\
+\code{MPLAB/Melody Example}\newline \code{ADCC\_Examples\_Original.X} & Prueba aislada. \\
+\code{README.md}, \code{PRUEBAS.md}, \code{docs/informe.tex},
+\code{docs/arquitectura.tex} & Documentación de la fase 2 y del reposo. \\
+\bottomrule
+\end{longtable}
+}
+
+\end{document}
